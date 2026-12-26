@@ -2,32 +2,35 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 
 // Everything is in metres.
-const SWORD_LENGTH = 1.05;
 const REACH = 0.25;                                   // how close your hand must be
 const START = new THREE.Vector3(0.3, 0, -1.4);        // stuck in the floor, a step in front of you
 const STUCK_DEPTH = 0.12;                             // how deep the tip is in the floor
 const GRAVITY = 9.8;
-const LYING_HEIGHT = 0.045;                           // how high the handle sits when it lies on the floor
+const LYING_HEIGHT = 0.025;                           // how high the handle sits when it lies on the floor
 
-// These match the model, which is 7 units tall with the handle at the bottom.
-const MODEL_LENGTH = 7;
-const HANDLE = 1.15;                                  // middle of the handle
-const scale = SWORD_LENGTH / MODEL_LENGTH;
-const POMMEL_END = -HANDLE * scale;                   // ends of the sword, measured from the handle
-const TIP_END = (MODEL_LENGTH - HANDLE) * scale;
+// These match the model, which stands on its pommel at real size.
+const SWORD_LENGTH = 1.05;
+const HANDLE = 0.141;                                 // height of the middle of the handle
+const POMMEL_END = -HANDLE;                           // ends of the sword, measured from the handle
+const TIP_END = SWORD_LENGTH - HANDLE;
 
 // A held sword points out past your thumb, with its edge facing forward.
 const IN_HAND = new THREE.Quaternion()
   .setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2)
   .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
 
-/** Adds the sword to the scene. Its origin is the middle of the handle and the blade points along +Y. */
-export function makeSword(scene, floorSize) {
+/**
+ * Adds the sword to the scene. Its origin is the middle of the handle and the blade points along +Y.
+ * `reflections` is what the metal mirrors, so it shines.
+ */
+export function makeSword(scene, floorSize, reflections) {
   const sword = new THREE.Group();
   scene.add(sword);
   new GLTFLoader().load('./models/sword.glb', ({ scene: model }) => {
-    model.scale.setScalar(scale);
-    model.position.y = -HANDLE * scale;
+    model.position.y = -HANDLE;
+    model.traverse((part) => {
+      if (part.isMesh) part.material.envMap = reflections;
+    });
     sword.add(model);
   });
 

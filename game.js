@@ -30,7 +30,7 @@ scene.add(player);
 
 const ballShape = new THREE.SphereGeometry(HAND_BALL_SIZE / 2, 32, 20);
 const ballMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-const sword = makeSword(scene, BASEPLATE_SIZE);
+const sword = makeSword(scene, BASEPLATE_SIZE, makeReflections());
 for (const i of [0, 1]) {
   const hand = renderer.xr.getControllerGrip(i); // follows your controller
   hand.add(new THREE.Mesh(ballShape, ballMaterial));
@@ -86,6 +86,30 @@ function makeSky() {
     new THREE.SphereGeometry(500, 32, 32),
     new THREE.MeshBasicMaterial({ map, side: THREE.BackSide }),
   );
+}
+
+/** What shiny metal mirrors: the sky, a bright sun and two soft lights. */
+function makeReflections() {
+  const surroundings = new THREE.Scene();
+  surroundings.add(makeSky());
+  const lights = [ // direction, width in degrees, brightness
+    [[3, 6, 2], 7, 60],
+    [[-5, 3, 3], 22, 5],
+    [[4, 2, -5], 18, 4],
+  ];
+  for (const [direction, width, brightness] of lights) {
+    const light = new THREE.Mesh(
+      new THREE.SphereGeometry(400 * Math.tan(THREE.MathUtils.degToRad(width / 2)), 24, 16),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color().setScalar(brightness) }),
+    );
+    light.position.set(...direction).setLength(400);
+    surroundings.add(light);
+  }
+
+  const maker = new THREE.PMREMGenerator(renderer);
+  const { texture } = maker.fromScene(surroundings, 0, 1, 1000);
+  maker.dispose();
+  return texture;
 }
 
 /** The left thumbstick (or trackpad), as right/forward from -1 to 1, and whether the left trigger is held. */
