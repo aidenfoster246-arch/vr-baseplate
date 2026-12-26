@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeEnemy } from './enemy.js?v=7';
-import { PEOPLE } from './people.js?v=7';
+import { makeEnemy } from './enemy.js?v=8';
+import { PEOPLE } from './people.js?v=8';
 
 // The endless line of enemies: when one dies, another one comes. Everything is in metres and seconds.
 const NEXT_AFTER = 2.6;       // how long after a kill the next one comes
@@ -23,7 +23,7 @@ function* endless() {
   }
 }
 
-export function makeCrowd({ scene, renderer, blood, floorSize, hitPlayer }) {
+export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer }) {
   const loader = new GLTFLoader();
   const order = endless();
   let gore = null;            // raw flesh and bones, for where a part comes off
@@ -54,7 +54,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, hitPlayer }) {
   /** Brings in the one that is ready. Returns false if he is still loading. */
   function bringNext(playerAt, angle, distance) {
     if (!next?.gltf || !gore) return false;
-    enemy = makeEnemy({ ...next, gore, scene, blood, floorSize, hitPlayer });
+    enemy = makeEnemy({ ...next, gore, scene, renderer, blood, floorSize, you, hitPlayer });
     enemy.appear(playerAt, angle, distance);
     prepare();
     return true;

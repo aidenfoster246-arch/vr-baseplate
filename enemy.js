@@ -1,15 +1,17 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=7';
-import { Body } from './body.js?v=7';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=7';
-import { makePersonLookReal } from './looks.js?v=7';
-import { Piece } from './piece.js?v=7';
-import { TABLE, aroundTable, keepOffTable } from './weapons.js?v=7';
+import { makeWounds } from './blood.js?v=8';
+import { Body } from './body.js?v=8';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=8';
+import { makePersonLookReal } from './looks.js?v=8';
+import { Piece } from './piece.js?v=8';
+import { flightHits, reachTo } from './reach.js?v=8';
+import { Soak } from './soak.js?v=8';
+import { TABLE, aroundTable, keepOffTable } from './weapons.js?v=8';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
 const NORMAL_HEIGHT = 1.86;
-const PUNCH_DAMAGE = 12;
+const PUNCH_DAMAGE = 10;
 const WALK_SPEED = 1.55;        // these two match how fast his feet move in the animations
 const RUN_SPEED = 2.75;
 const CRAWL_SPEED = 0.5;
@@ -53,8 +55,30 @@ const BODY_PARTS = [
 ];
 const STRAIGHT_AT = [...BODY_PARTS].reverse();   // a punch or a stab goes past his arms to his head and body
 const FINGER_PARTS = ['l', 'r'].flatMap((s) => FINGERS.map((f) => [`${f}_01_${s}`, `${f}_03_${s}`, 0.012, 0.3]));
-// When each punch can land, in seconds from its start.
-const PUNCHES = { Jab: { from: 0.2, to: 0.36, side: 'l' }, Cross: { from: 0.36, to: 0.54, side: 'r' } };
+/*
+ * His punches. from: when the fist starts to fly      hit: when it lands      to: until when it can still land (all in seconds)
+ * zones: where he aims, on you                        power: how hard it is   range: how close he has to be
+ */
+const PUNCHES = {
+  Jab: { side: 'l', from: 0.14, hit: 0.27, to: 0.36, zones: ['head', 'chin', 'head'], power: 0.8, range: 1.06 },
+  Cross: { side: 'r', from: 0.30, hit: 0.44, to: 0.54, zones: ['head', 'chin', 'jawL'], power: 1.35, range: 1.08 },
+  HookL: { side: 'l', from: 0.20, hit: 0.40, to: 0.50, zones: ['jawR', 'head'], power: 1.25, range: 0.92 },
+  HookR: { side: 'r', from: 0.26, hit: 0.48, to: 0.58, zones: ['jawL', 'head'], power: 1.5, range: 0.95 },
+  UpperL: { side: 'l', from: 0.24, hit: 0.43, to: 0.53, zones: ['chin', 'chest'], power: 1.2, range: 0.88 },
+  UpperR: { side: 'r', from: 0.28, hit: 0.49, to: 0.59, zones: ['chin'], power: 1.6, range: 0.88 },
+  BodyL: { side: 'l', from: 0.17, hit: 0.31, to: 0.40, zones: ['belly', 'chest', 'ribsR'], power: 0.75, range: 1.08 },
+  BodyR: { side: 'r', from: 0.29, hit: 0.44, to: 0.54, zones: ['belly', 'chest', 'ribsL'], power: 1.15, range: 1.08 },
+  RibsL: { side: 'l', from: 0.22, hit: 0.42, to: 0.52, zones: ['ribsR', 'belly'], power: 1.05, range: 0.92 },
+  OverR: { side: 'r', from: 0.30, hit: 0.52, to: 0.62, zones: ['head', 'jawL'], power: 1.6, range: 1.02 },
+};
+// Punches he throws in a row. Quick men jab more, strong men swing more.
+const COMBOS = [
+  { quick: 2, list: ['Jab'] }, { quick: 2, list: ['Jab', 'Jab'] }, { quick: 1.5, list: ['Jab', 'Cross'] }, { quick: 1.4, list: ['Jab', 'Jab', 'Cross'] },
+  { quick: 1.2, list: ['Jab', 'BodyR', 'HookL'] }, { quick: 1.1, list: ['BodyL', 'Cross'] }, { quick: 1, list: ['BodyL', 'UpperR'] }, { quick: 1, list: ['Cross', 'HookL', 'Cross'] },
+  { quick: 1, list: ['UpperL', 'Cross'] }, { quick: 1, list: ['RibsL', 'HookL'] }, { quick: 0.9, list: ['Jab', 'UpperR', 'HookL'] }, { quick: 0.7, list: ['HookL', 'HookR'] },
+  { quick: 0.7, list: ['Jab', 'OverR'] }, { quick: 0.5, list: ['OverR'] }, { quick: 0.6, list: ['HookR'] }, { quick: 0.6, list: ['BodyR', 'OverR'] }, { quick: 0.8, list: ['RibsL', 'UpperR'] },
+];
+const BLADE_STAYS = 0.17;       // how far you have to pull a blade sideways before it tears out of him
 
 const UP = new THREE.Vector3(0, 1, 0);
 const random = (a, b) => a + Math.random() * (b - a);
@@ -66,9 +90,9 @@ const floorAt = (at) => (Math.abs(at.x - TABLE.x) < TABLE.width / 2 && Math.abs(
 
 /**
  * `person` is one of the PEOPLE, `gltf` his loaded model, `gore` the loaded models of raw flesh and bone,
- * and `hitPlayer(damage)` is called when a punch lands.
+ * `you` is your own body, so he knows where to punch, and `hitPlayer(damage, zone, from)` is called when a punch lands.
  */
-export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlayer }) {
+export function makeEnemy({ person, gltf, gore, scene, renderer, blood, floorSize, you = null, hitPlayer }) {
   const size = person.height / NORMAL_HEIGHT;
   const walkSpeed = WALK_SPEED * size * person.speed;
   const runSpeed = RUN_SPEED * size * person.speed;
@@ -95,6 +119,12 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
   let health = person.health;
   let punch = null;
   let landed = false;
+  let combo = [];             // the punches that still come
+  let lastCombo = null;
+  let zone = 'head';          // where this punch goes
+  let lands = 0;              // how much his arm is steered to that place, from 0 to 1
+  const goal = new THREE.Vector3();
+  const fistAt = {};          // where each punch would land by itself
   let yaw = 0;
   let pace = 0;
   let aim = 0;
@@ -120,6 +150,8 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
   const wear = {};            // how far each part has been cut or pulled loose
   const stumps = [];          // where he bleeds from
   const pieces = [];
+  const blades = [];          // weapons that are stuck in him
+  const dragged = { at: new THREE.Vector3(), ready: false };
   let losing = 0;             // the part of his health he loses every second
 
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
@@ -129,14 +161,17 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
 
   makePersonLookReal(model, person.grime);
   body.add(model);
+  const layers = [];
   model.traverse((part) => {
     if (part.isBone) bones[part.name] = part;
     if (!part.isMesh) return;
     part.frustumCulled = false;
-    if (!/Eyes|Teeth|Eyelashes/.test(part.material.name)) wounds.paintOn(part.material);
+    const picture = /^(Skin|Clothes)$/.test(part.material.name);
+    if (!picture && !/Eyes|Teeth|Eyelashes/.test(part.material.name)) wounds.paintOn(part.material);
     if (!part.isSkinnedMesh) return;
     getReadyToCut(part);
     meshes.push(part);
+    if (picture) layers.push({ mesh: part, cloth: part.material.name === 'Clothes' });
     if (part.morphTargetInfluences?.length > 1) faces.push(part);
     skeleton ??= part.skeleton;
     part.skeleton.bones.forEach((bone, i) => {
@@ -144,8 +179,31 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
       rest[bone.name] = part.skeleton.boneInverses[i].clone().invert();
     });
   });
+  // The blood on him, and the pictures it is painted in
+  const homeOf = (name) => new THREE.Vector3().setFromMatrixPosition(rest[name]);
+  const soak = new Soak({
+    renderer, layers, bones, rest,
+    parts: [...BODY_PARTS.map(([first, second, thick]) => ({ bone: first, from: homeOf(first), to: first === second ? homeOf('head').add(new THREE.Vector3(0, 0.17 * size, 0.02)) : homeOf(second), thick: thick * size * (first === 'head' ? 1 : person.girth) }))],
+    drip: (at) => blood.drop(at, a.set(random(-0.1, 0.1), -0.1, random(-0.1, 0.1)), random(0.0022, 0.0036)),
+  });
+  layers.forEach(({ mesh, cloth }, i) => wounds.paintOn(mesh.material, soak.layers[i].texture, cloth));
+
+  // Where does each punch land by itself? He steers from there to the place he aims at.
+  {
+    const look = new THREE.AnimationMixer(model);
+    for (const clip of animations) {
+      const one = PUNCHES[clip.name];
+      if (!one) continue;
+      const action = look.clipAction(clip).play();
+      look.setTime(one.hit);
+      model.updateMatrixWorld(true);
+      fistAt[clip.name] = new THREE.Vector3().setFromMatrixPosition(bones[`middle_01_${one.side}`].matrixWorld);
+      action.stop();
+    }
+    look.uncacheRoot(model);
+  }
   for (const clip of animations) actions[clip.name] = mixer.clipAction(clip);
-  for (const name of ['Jab', 'Cross', 'Flinch', 'Death']) {
+  for (const name of [...Object.keys(PUNCHES), 'Flinch']) {
     actions[name].setLoop(THREE.LoopOnce);
     actions[name].clampWhenFinished = true;
   }
@@ -182,6 +240,8 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     yaw = Math.atan2(playerAt.x - body.position.x, playerAt.z - body.position.z);
     body.rotation.y = yaw;
     breather = 0.4;
+    combo = [];
+    for (const one of [...blades]) one.free();
     moving = false;
     loose = reacting = pace = 0;
     push.set(0, 0, 0);
@@ -205,41 +265,47 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
       const stop = distance <= punchFrom ? headAt : aroundTable(body.position, headAt, d);
       yaw = turnTowards(yaw, Math.atan2(stop.x - body.position.x, stop.z - body.position.z), seconds * (held ? 2 : 6));
       const lookingAtYou = Math.abs(turnTowards(yaw, facing, 9) - yaw) < 0.45;
-      const hands = ['Jab', 'Cross'].filter((name) => canPunch(PUNCHES[name].side));
+      const hands = ['l', 'r'].filter(canPunch);
       if (!hands.length) wanted = distance < 3 ? -1.1 * size : 0;               // without hands he backs away from you
       else if (distance > RUN_FROM) wanted = limps ? walkSpeed * 0.6 : runSpeed;
       else if (distance > punchFrom) wanted = limps ? walkSpeed * 0.6 : walkSpeed;
       if (held) wanted = 0;
       if (hands.length && wanted === 0 && distance < punchFrom * 1.2 && lookingAtYou && breather <= 0) {
-        startPunch(hands.length === 1 ? hands[0] : Math.random() < 0.55 ? 'Jab' : 'Cross');
+        combo = chooseCombo(hands, distance);
+        startPunch(combo.shift());
       } else if (wanted === runSpeed) play('Run', 0.25, person.speed * (pace / runSpeed * 0.4 + 0.6));
       else if (wanted !== 0) play('Walk', 0.25, person.speed * (wanted < 0 ? -0.7 : limps ? 0.6 : 1));
       else play('Idle', 0.2, held ? 1.9 : 1.15);
     }
 
     if (state === 'punching') {
-      const { side } = PUNCHES[punch];
-      const from = PUNCHES[punch].from / person.speed;
-      const to = PUNCHES[punch].to / person.speed;
-      if (clock < from) yaw = turnTowards(yaw, facing, seconds * 4); // he can't turn once he swings
-      if (clock < to && distance > 0.86 * size && !held) wanted = 1.1;
-      if (!landed && clock >= from && clock - seconds <= to + 0.02 && canPunch(side)) { // also when the game runs slowly
-        place(`middle_01_${side}`, a);
-        const headGap = b.copy(headAt).setY(headAt.y - 0.04).distanceTo(a);
-        const bodyGap = a.y < headAt.y && a.y > headAt.y - 0.75 ? Math.hypot(a.x - headAt.x, a.z - headAt.z) : 9;
-        if (headGap < 0.24 || bodyGap < 0.24) {
+      const { side, range } = PUNCHES[punch];
+      const [from, hit, to] = ['from', 'hit', 'to'].map((when) => PUNCHES[punch][when] / person.speed);
+      if (clock < from) yaw = turnTowards(yaw, facing, seconds * 5); // he can't turn once he swings
+      // he steps in or out, so the distance is right for this punch
+      const ideal = range * size * 0.86;
+      if (clock < hit && !held) wanted = THREE.MathUtils.clamp((distance - ideal) * 6, -0.9, 1.7);
+      // he picks the place, follows it while he winds up, and can't change it any more when his fist is on its way
+      if (clock < from * 0.85) aimPunch(headAt); // so you can still get out of the way
+      lands = clock < hit ? THREE.MathUtils.smoothstep(clock, from * 0.8, hit) : 1 - THREE.MathUtils.smoothstep(clock, to, to + 0.16);
+      if (!landed && clock >= hit - 0.07 && clock - seconds <= to + 0.02 && canPunch(side)) { // also when the game runs slowly
+        const where = meets(place(`middle_01_${side}`, a), headAt);
+        if (where) {
           landed = true;
-          hitPlayer(PUNCH_DAMAGE * person.power * (punch === 'Cross' ? 1.5 : 1));
+          const onHead = where === 'head';
+          hitPlayer(PUNCH_DAMAGE * person.power * PUNCHES[punch].power * (onHead ? 1 : 0.7), onHead ? zone : where, body.position);
         }
       }
-      if (clock >= actions[punch].getClip().duration / actions[punch].timeScale) {
-        if (punch === 'Jab' && distance < 1.25 * size && canPunch('r') && Math.random() < 0.6) startPunch('Cross'); // one-two
-        else {
-          breather = random(0.25, 0.95) / person.speed;
-          enter('hunting');
-        }
+      const next = combo[0];
+      if (next && clock > to + 0.05 / person.speed) { // straight into the next one
+        combo.shift();
+        if (distance < PUNCHES[next].range * size * 1.35 && canPunch(PUNCHES[next].side) && !held) startPunch(next);
+        else combo = [];
+      } else if (clock >= actions[punch].getClip().duration / actions[punch].timeScale) {
+        breather = random(0.3, 1.05) / person.speed;
+        enter('hunting');
       }
-    }
+    } else lands = Math.max(lands - seconds * 6, 0);
 
     if (state === 'hurt' && clock > 0.5) {
       breather = random(0.05, 0.4);
@@ -276,8 +342,38 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
   function startPunch(name) {
     punch = name;
     landed = false;
-    play(name, 0.1, person.speed);
+    zone = PUNCHES[name].zones[Math.floor(Math.random() * PUNCHES[name].zones.length)];
+    play(name, 0.11, person.speed);
     enter('punching');
+  }
+
+  /** Which punches he throws now: what fits the distance, his hands and the kind of man he is. */
+  function chooseCombo(hands, distance) {
+    const fits = COMBOS.filter((one) => one !== lastCombo && one.list.every((name) => hands.includes(PUNCHES[name].side)));
+    const strong = person.power / person.speed;                   // above 1: he hits hard, below 1: he is quick
+    const chance = fits.map((one) => (strong > 1.15 ? 1 / one.quick : strong < 0.95 ? one.quick : 1) * (distance < PUNCHES[one.list[0]].range * size * 1.12 ? 1 : 0.25));
+    let left = Math.random() * chance.reduce((sum, one) => sum + one, 0);
+    const choice = fits[chance.findIndex((one) => (left -= one) <= 0)] ?? fits[0];
+    lastCombo = choice;
+    return choice ? [...choice.list] : [hands[0] === 'l' ? 'Jab' : 'Cross'];
+  }
+
+  /** The place in the room he punches at. */
+  function aimPunch(headAt) {
+    if (you?.zone(zone, goal)) return;
+    const low = { chest: 0.36, belly: 0.62, ribsL: 0.52, ribsR: 0.52, chin: 0.11 }[zone] ?? 0.05; // nobody's body is there, so he guesses
+    goal.set(headAt.x, headAt.y - low, headAt.z);
+  }
+
+  /** What a fist meets of you: your head, your body, or nothing. */
+  function meets(fist, headAt) {
+    if (b.copy(headAt).setY(headAt.y - 0.05).distanceTo(fist) < 0.23) return 'head';
+    if (you?.zone('chest', b) && you.zone('belly', c)) {
+      d.subVectors(c, b);
+      const t = THREE.MathUtils.clamp(c.subVectors(fist, b).dot(d) / Math.max(d.lengthSq(), 1e-6), 0, 1);
+      return b.addScaledVector(d, t).distanceTo(fist) < 0.25 ? (t > 0.55 ? 'belly' : 'chest') : null;
+    }
+    return fist.y < headAt.y && fist.y > headAt.y - 0.8 && Math.hypot(fist.x - headAt.x, fist.z - headAt.z) < 0.26 ? 'chest' : null;
   }
 
   /** Turns a bone by a turn given in world space. */
@@ -287,11 +383,21 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     bone.updateMatrixWorld(true);
   }
 
-  /** On top of the animation: he keeps his eyes on you, and aims punches at your height. */
+  /** On top of the animation: he keeps his eyes on you, and steers his fist to the place he aims at. */
   function aimAt(seconds, headAt) {
-    const wanted = state === 'punching' ? THREE.MathUtils.clamp(Math.atan2(1.57 * size - headAt.y, 0.9), -0.3, 0.85) : 0;
-    aim += (wanted - aim) * Math.min(seconds * 12, 1);
+    const up = punch && lands > 0 ? THREE.MathUtils.clamp(Math.atan2(fistAt[punch].y - goal.y, 0.9), -0.3, 0.75) * 0.75 * lands : 0;
+    aim += (up - aim) * Math.min(seconds * 14, 1);
     if (Math.abs(aim) > 0.01) turnBone(bones.spine_02, q.setFromAxisAngle(a.set(Math.cos(yaw), 0, -Math.sin(yaw)), aim));
+    if (punch && lands > 0.01) {
+      const { side } = PUNCHES[punch];
+      if (canPunch(side)) {
+        // his whole arm goes to the goal, as far as it can reach
+        const fist = place(`middle_01_${side}`, a), wrist = place(`hand_${side}`, b);
+        const by = clock < PUNCHES[punch].hit / person.speed ? body.localToWorld(c.copy(fistAt[punch])).lerp(fist, lands * lands) : fist;
+        const change = d.subVectors(goal, by).clampLength(0, 0.55).multiplyScalar(lands);
+        reachTo(bones[`upperarm_${side}`], bones[`lowerarm_${side}`], bones[`hand_${side}`], wrist.add(change));
+      }
+    }
 
     // Which way his face points: how far his head has turned from the rest pose.
     matrix.multiplyMatrices(bones.head.matrixWorld, restInverse.head);
@@ -471,7 +577,9 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
   }
 
   function pull(seconds) {
+    const yours = holds.filter((hold) => !hold.blade).length;
     for (const hold of [...holds]) {
+      if (hold.blade) continue;
       const bone = ripsAt(hold.bone);
       hold.pulling = 0;
       if (!bone || !hold.link) continue;
@@ -479,7 +587,7 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
       const { a: from, b: to, t } = hold.link;
       const apart = flesh.stretch(hold.link) * 2.4;
       const dragged = state === 'dead' || state === 'down' ? 0 : a.lerpVectors(from.goal, to.goal, t).distanceTo(hold.at) - 0.3;
-      const alone = holds.length < 2;
+      const alone = yours < 2;
       hold.pulling = THREE.MathUtils.clamp((Math.max(apart, dragged * (alone ? 1 : 1.6)) - 0.1) / 0.4, 0, alone ? 0.45 : 1);
       const { pull: need } = PARTS[kindOf(bone)];
       const last = wear[bone] ?? 0;
@@ -505,8 +613,11 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     matrix.copy(bones[bone].matrixWorld).invert().premultiply(rest[bone]);
     const way = new THREE.Vector3().crossVectors(outward, UP).normalize();
     wounds.add(bones[bone], restInverse[bone], at.clone().addScaledVector(way, -thick * 0.9).applyMatrix4(matrix), at.clone().addScaledVector(way, thick * 0.9).applyMatrix4(matrix),
-      outward.clone().transformDirection(matrix), Math.min(thick * 0.3, 0.012) * (0.6 + how), 0.4 + how * 0.5, false);
-    blood.spray(at, outward, outward, 0.12 + 0.25 * how);
+      outward.clone().transformDirection(matrix), Math.min(thick * 0.16, 0.008) * (0.6 + how), 0.010, 0.4 + how * 0.5, false);
+    const inRest = at.clone().applyMatrix4(matrix), outRest = outward.clone().transformDirection(matrix);
+    soak.soakFrom(bone, inRest, inRest, outRest, 0.03 + 0.05 * how, 0.6);
+    for (let i = 0; i < 2; i++) soak.stream(inRest, outRest, 0.0035, random(0.08, 0.25));
+    blood.spray(at, outward, outward, 0.2 + 0.35 * how, 'punch');
     health -= 2;
   }
 
@@ -639,9 +750,20 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     cap(middleOfBone ? part.bone : part.stub, 1, parent, { attach: (object, name) => bones[name].add(object) });
     cap(part.bone, -1, bone, piece);
     wounds.addStump(edge.middle, flat, Math.max(thick, 0.008));
+    // the clothes above it soak full, and it runs over his skin
+    if (kind !== 'finger') {
+      const around = soak.nearest(edge.middle, bone) ?? soak.nearest(edge.middle);
+      for (let i = 0; i < 5; i++) {
+        const angle = i / 5 * 6.28, out = edge.across.clone().multiplyScalar(Math.cos(angle)).addScaledVector(new THREE.Vector3().crossVectors(flat, edge.across), Math.sin(angle)).normalize();
+        const spot = edge.middle.clone().addScaledVector(out, thick * 0.9).addScaledVector(flat, -0.015);
+        if (i < 3) soak.soakFrom(around?.part.bone ?? bone, spot, spot, out, 0.05 + thick * 1.3, 0.35);
+        soak.stream(spot, out, 0.005, random(0.12, 0.5));
+      }
+    }
 
     // --- what it does to him
     for (const name of past(bone)) gone.add(name);
+    for (const part_ of soak.parts) if (past(bone).has(part_.bone) || (part_.bone === bone && !middleOfBone)) part_.gone = true;
     if (middleOfBone) ends[bone] = cutAt.clone().applyMatrix4(restInverse[bone]);
     else gone.add(bone);
     if (kind !== 'finger') flesh.lose(bone, middleOfBone ? cutAt : null);
@@ -665,7 +787,7 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
 
     const from = chain[0];
     const burst = b.copy(fly).normalize();
-    blood.spray(from, burst, flat.clone().transformDirection(matrix.multiplyMatrices(bones[parent].matrixWorld, restInverse[parent])), Math.min(0.35 + thick * 11, 1.2));
+    blood.spray(from, burst, flat.clone().transformDirection(matrix.multiplyMatrices(bones[parent].matrixWorld, restInverse[parent])), Math.min(0.35 + thick * 11, 1.2), kind === 'finger' ? 'punch' : 'sever');
     pain = 1;
     if (state !== 'dead') {
       health -= part.hurts;
@@ -731,7 +853,8 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
    * Checks a blade or a hammer against his body. `path` knows where it is and was, and how fast it moves.
    * Returns how hard it hit, from 0 to 1.
    */
-  function hitWith(path, { damage = 1, slice = 1, blunt = false, thick: fat = 0 }) {
+  function hitWith(path, weapon) {
+    const { damage = 1, slice = 1, blunt = false, thick: fat = 0 } = weapon;
     if (!isNear(path.to)) return 0;
     let power = 0;
     for (let step = 1; step <= 5 && !power; step++) {
@@ -748,6 +871,7 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
         if (quick < (blunt ? SLOWEST_SMASH : SLOWEST_CUT)) return false; // it only touches him there
         power = Math.min(quick / (blunt ? 6 : 7), 1);
         if (blunt) smash(first, near, thick, weight * damage, speed.divideScalar(quick), power);
+        else if (stabs && path.edge) stab(first, near, thick, weight * damage, speed, power, to.clone().sub(from).normalize(), path, weapon);
         else cut(first, near, thick, weight * damage, speed, power, to.clone().sub(from).normalize(), slice, from, to);
         return true;
       }, stabs || blunt ? STRAIGHT_AT : BODY_PARTS);
@@ -777,8 +901,11 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     return power;
   }
 
-  /** Marks a place on his body and returns where it is in the room. */
-  function mark(boneName, near, thick, outward, line, half, width, strength, blunt) {
+  /**
+   * Opens a wound on his body. `half` is half of how long it is, `width` half of how far it is open and `depth` how deep.
+   * Returns where it is in the room, where it is in the rest pose, and the wound itself.
+   */
+  function mark(boneName, near, thick, outward, line, half, width, depth, strength, blunt) {
     const limb = d.clone().sub(c).normalize();
     outward.addScaledVector(limb, -outward.dot(limb));
     if (outward.lengthSq() < 0.001) outward.set(Math.sin(yaw), 0, Math.cos(yaw));
@@ -789,8 +916,16 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     matrix.copy(bones[boneName].matrixWorld).invert().premultiply(rest[boneName]);
     const start = at.clone().addScaledVector(way, -half).applyMatrix4(matrix);
     const end = at.clone().addScaledVector(way, half).applyMatrix4(matrix);
-    wounds.add(bones[boneName], restInverse[boneName], start, end, outward.clone().transformDirection(matrix), width, strength, blunt);
-    return at;
+    const out = outward.clone().transformDirection(matrix);
+    const wound = wounds.add(bones[boneName], restInverse[boneName], start, end, out, width, depth, strength, blunt);
+    soak.mark(start, end, out, blunt ? 0.075 : 0.016, 0, blunt ? 0.06 : 1);   // blood is there at once, and the wound is only drawn where there is some
+    return { at, start, end, out, wound };
+  }
+
+  /** Blood comes out of a wound: it soaks into his clothes and runs down. */
+  function bleed(boneName, { start, end, out }, reach, quick, streams) {
+    soak.soakFrom(boneName, start, end, out, reach, quick);
+    for (let i = 0; i < streams; i++) soak.stream(start.clone().lerp(end, Math.random()), out, random(0.0026, 0.0052), random(0.12, 0.65));
   }
 
   /** What every hit does: hurt him, push him, and make him flinch, fall or die. */
@@ -801,6 +936,7 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     if (state === 'dead') return;
     pain = 1;
     health -= amount;
+    combo = [];
     if (isUp()) push.set(swing.x, 0, swing.z).multiplyScalar(1.1 * power).addScaledVector(a.set(-Math.sin(yaw), 0, -Math.cos(yaw)), 0.7).divideScalar(Math.max(person.girth, 0.9) * size);
     if (health <= 0) return die();
     if (!isUp()) return;
@@ -819,8 +955,10 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     const onHead = boneName === 'head' || boneName === 'neck_01';
     let at = near.onBlade.clone();
     if (onHead || dusters) {
-      at = mark(boneName, near, thick, outward, sideways, 0.012, dusters ? 0.022 + 0.014 * power : 0.012 + 0.010 * power, (dusters ? 0.45 : 0.16) * power, true);
-      blood.spray(at, swing, outward.normalize(), (dusters ? 0.32 : 0.06) * power);
+      const hit = mark(boneName, near, thick, outward, sideways, 0.012, dusters ? 0.022 + 0.014 * power : 0.012 + 0.010 * power, 0.004, (dusters ? 0.45 : 0.16) * power, true);
+      at = hit.at;
+      bleed(boneName, hit, (dusters ? 0.028 : 0.012) * (0.5 + power), 1.2, onHead ? (dusters ? 3 : 1) : 1);
+      blood.spray(at, swing, outward.normalize(), (dusters ? 0.75 : 0.28) * power, 'punch');
     }
     hurt(boneName, (dusters ? 10 + 22 * power : 5 + 12 * power) * (onHead ? 1.5 : weight), swing, power, dusters && onHead);
   }
@@ -829,11 +967,167 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
   function smash(boneName, near, thick, weight, swing, power) {
     const outward = near.onBlade.clone().sub(near.onBody);
     if (outward.lengthSq() < 0.0001) outward.copy(swing).negate();
-    const at = mark(boneName, near, thick, outward, sideways, 0.018, 0.028 + 0.020 * power, 0.75 * power, true);
-    blood.spray(at, swing, outward.normalize(), 0.2 + 0.5 * power);
+    const hit = mark(boneName, near, thick, outward, sideways, 0.018, 0.030 + 0.022 * power, 0.006, 0.8 * power, true);
+    bleed(boneName, hit, 0.05 + 0.05 * power, 0.9, 4);
+    blood.spray(hit.at, swing, outward.normalize(), 0.45 + 0.75 * power, 'smash');
     const loosens = ripsAt(boneName);
     if (loosens && boneName !== 'head') wear[loosens] = Math.min((wear[loosens] ?? 0) + 0.3 * power, 0.9);
     hurt(boneName, (16 + 38 * power) * Math.min(weight, 1.35), swing, power, true);
+  }
+
+  // ---------------------------------------------------------------- a blade that goes in
+
+  /** Stabs him. The blade stays in, and he hangs on it until you pull it out, or tear it out sideways. */
+  function stab(boneName, near, thick, weight, speed, power, bladeWay, path, weapon) {
+    const swing = speed.clone().normalize();
+    const outward = bladeWay.clone().negate();
+    const flat = new THREE.Vector3().subVectors(path.edge, path.from).normalize();       // the slit is as long as the blade is wide
+    const half = weapon.bladeWide ?? 0.02;
+    const line = (out) => {
+      const way = flat.clone().addScaledVector(out, -flat.dot(out));
+      return (way.lengthSq() < 0.01 ? way.crossVectors(out, UP) : way).normalize();
+    };
+    const hit = mark(boneName, near, thick, outward, line, half, 0.0024, 0.020, 0.55 + 0.45 * power, false);
+    hit.wound.plugged = true;                                                                  // the blade itself keeps it closed
+    bleed(boneName, hit, 0.035, 0.7, 1);
+    blood.spray(hit.at, swing, outward, 0.4 + 0.5 * power, 'stab');
+    hurt(boneName, (13 + 20 * power) * weight, swing, power * 0.5);
+    push.multiplyScalar(0.15);                                                                  // he doesn't fly back: he is stuck on it
+    if (weapon.stuck || !weapon.path) return;
+
+    // from now on he hangs on the blade
+    const [from, to] = flesh.ends(boneName);
+    const end = to.on ? to : from;
+    a.subVectors(end.at, from.at);
+    const t = end === from ? 0 : THREE.MathUtils.clamp(b.subVectors(hit.at, from.at).dot(a) / Math.max(a.lengthSq(), 1e-6), 0, 1);
+    const inBone = hit.at.clone().applyMatrix4(matrix.copy(bones[boneName].matrixWorld).invert());
+    const hold = { blade: true, bone: boneName, at: hit.at.clone(), offset: new THREE.Vector3(), pulling: 0, torn: 0, link: { a: from, b: end, t, at: hit.at.clone(), power: 0.8 }, letGo() {} };
+    const offset = new THREE.Vector3();
+    flesh.holds.push(hold.link);
+    holds.push(hold);
+    const one = { weapon, boneName, bone: bones[boneName], inBone, hit, thick, hold, deepest: 0, last: 0, carry: 0, age: 0, through: false, half, left: false };
+
+    const entry = new THREE.Vector3(), way = new THREE.Vector3(), on = new THREE.Vector3(), was = new THREE.Vector3();
+    const move = new THREE.Vector3(), change = new THREE.Vector3(), drift = new THREE.Vector3(), aside = new THREE.Vector3();
+    one.update = (seconds, bladeNow) => {
+      one.age += seconds;
+      if (one.left) { // you let go of it, so it just sits there
+        if (gone.has(boneName)) one.free();
+        return;
+      }
+      entry.copy(inBone).applyMatrix4(bones[boneName].matrixWorld);
+      way.subVectors(bladeNow.to, bladeNow.from);
+      const long = way.length();
+      way.divideScalar(long);
+      if (one.age <= seconds) one.last = Math.max(on.subVectors(bladeNow.to, entry).dot(way), 0.01);
+      // How does the blade move? He is heavy: he comes along when you pull slowly, but a quick pull slides it out.
+      on.copy(bladeNow.to).addScaledVector(way, -one.last);                                     // the place on the blade that is in the wound
+      if (one.age > seconds) {
+        move.subVectors(on, was).divideScalar(seconds);
+        const inwards = move.dot(way);
+        move.addScaledVector(way, -inwards);
+        if (inwards > 0) {
+          one.last += inwards * seconds * 0.92;                                                    // it goes in easily
+          one.carry *= Math.exp(-seconds * 8);
+        } else {
+          one.carry += THREE.MathUtils.clamp(-inwards - one.carry, -seconds * 20, seconds * 4.5);
+          one.last -= Math.max(-inwards - one.carry, 0) * seconds;
+        }
+        drift.add(change.subVectors(move, drift).clampLength(0, seconds * 10));
+        aside.addScaledVector(move.sub(drift), seconds).multiplyScalar(Math.exp(-seconds * 5));
+      }
+      one.last = Math.min(one.last, long);
+      if (one.last < 0.004 || gone.has(boneName)) return void pullOut(one, way);
+      if (aside.length() > BLADE_STAYS) return void tearOut(one, way, aside.clone().normalize());
+      was.copy(bladeNow.to).addScaledVector(way, -one.last);
+      offset.lerpVectors(hold.link.a.at, hold.link.b.at, t).sub(entry);                          // from the wound to the line between his joints
+      hold.at.copy(was).sub(aside).add(offset);
+      hold.link.at.copy(hold.at);
+      const depth = one.last;
+      if (depth > one.deepest) {
+        if (state !== 'dead') health -= (depth - one.deepest) * 95 * weight;
+        one.deepest = depth;
+        weapon.coat.add(seconds * 1.5);
+        pain = 1;
+        if (health <= 0 && state !== 'dead') die();
+      }
+      // it comes out at his back
+      if (!one.through && depth > thick * 2 + 0.03) {
+        one.through = true;
+        const back = way.clone();
+        const far = { onBody: entry.clone().addScaledVector(way, thick), onBlade: entry };
+        eachPart((name) => name === boneName); // puts the ends of this part back in c and d
+        const exit = mark(boneName, { ...far, onBody: closest(entry, b.copy(entry).addScaledVector(way, 0.5), c, d).onBody.clone() }, thick, back, line, half * 0.85, 0.003, 0.016, 0.7, false);
+        bleed(boneName, exit, 0.09, 0.4, 2);
+        blood.spray(exit.at, way, way, 0.8, 'through');
+      }
+    };
+    /** You let go of the weapon and it stays in him, or you take it again. */
+    one.leave = (left) => {
+      if (one.left === left) return;
+      one.left = left;
+      one.age = 0;
+      one.carry = 0;
+      aside.set(0, 0, 0);
+      drift.set(0, 0, 0);
+      if (left) {
+        flesh.holds = flesh.holds.filter((link) => link !== hold.link);
+        if (holds.includes(hold)) holds.splice(holds.indexOf(hold), 1);
+      } else {
+        wake();
+        flesh.holds.push(hold.link);
+        holds.push(hold);
+      }
+    };
+    one.free = () => {
+      flesh.holds = flesh.holds.filter((link) => link !== hold.link);
+      if (holds.includes(hold)) holds.splice(holds.indexOf(hold), 1);
+      if (blades.includes(one)) blades.splice(blades.indexOf(one), 1);
+      if (weapon.stuck === one) weapon.stuck = null;
+      weapon.cooling = 0.3;
+      hit.wound.plugged = false;
+    };
+    blades.push(one);
+    weapon.stuck = one;
+  }
+
+  /** The blade comes out the way it went in: now it really starts to bleed. */
+  function pullOut(one, way) {
+    one.free();
+    const { hit, boneName, deepest, half } = one;
+    if (gone.has(boneName)) return;
+    const deep = THREE.MathUtils.clamp(deepest / 0.16, 0.15, 1.2);
+    hit.wound.gape(1.5 + 0.9 * deep);
+    hit.wound.strength = 0.6 + 0.6 * deep;
+    hit.wound.age = 0;
+    const at = one.inBone.clone().applyMatrix4(bones[boneName].matrixWorld);
+    bleed(boneName, hit, 0.06 + 0.10 * deep, 0.28, 2 + Math.round(3 * deep));
+    blood.spray(at, way.clone().negate(), way.clone().negate(), 0.35 + 0.65 * deep, 'pull');
+    one.weapon.coat.add(0.25 + 0.3 * deep);
+    if (state !== 'dead') {
+      health -= 5 + 7 * deep;
+      pain = 1;
+      if (health <= 0) die();
+      else if (isUp()) { play('Flinch', 0.07, 1.1); enter('hurt'); reacting = 0.4; pace = 0; combo = []; }
+    }
+  }
+
+  /** The blade is pulled out sideways: that leaves a long open cut. */
+  function tearOut(one, way, side) {
+    one.free();
+    const { boneName, thick } = one;
+    if (gone.has(boneName)) return;
+    const at = one.inBone.clone().applyMatrix4(bones[boneName].matrixWorld);
+    eachPart((name) => name === boneName);
+    const near = { onBody: closest(at, b.copy(at).addScaledVector(way, 0.4), c, d).onBody.clone() };
+    const cutLine = (out) => side.clone().addScaledVector(out, -side.dot(out)).normalize();
+    const hit = mark(boneName, near, thick, way.clone().negate().addScaledVector(side, 0.5), cutLine, Math.min(0.05 + thick * 0.4, thick * 1.1), 0.011, 0.018, 1, false);
+    bleed(boneName, hit, 0.13, 0.4, 6);
+    blood.spray(hit.at, side, hit.out.clone().transformDirection(matrix.multiplyMatrices(bones[boneName].matrixWorld, restInverse[boneName])), 1.1, 'cut');
+    const loosens = ripsAt(boneName);
+    if (loosens && boneName !== 'head') wear[loosens] = (wear[loosens] ?? 0) + 0.35;
+    one.weapon.coat.add(0.4);
+    hurt(boneName, 24, side, 0.9);
   }
 
   function cut(boneName, near, thick, weight, speed, power, bladeWay, slice, from, to) {
@@ -841,17 +1135,16 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     const hitAt = near.onBody.clone();
     // The side that gets cut: the one facing the handle, turned a bit to where the swing came from.
     const outward = near.onBlade.clone().sub(near.onBody).divideScalar(thick).multiplyScalar(0.35).addScaledVector(bladeWay, -1).addScaledVector(swing, -0.4);
-    // A blade leaves a line where the flat path of the swing meets the skin. A stab leaves a short, deep hole.
-    const isStab = swing.dot(bladeWay) > 0.75;
+    // A blade leaves a line where the flat path of the swing meets the skin.
     const plane = new THREE.Vector3().crossVectors(bladeWay, swing);
     const line = (out) => {
       const way = new THREE.Vector3().crossVectors(out, plane);
       return (way.lengthSq() < 0.01 ? way.crossVectors(out, UP) : way).normalize();
     };
-    const half = isStab ? 0.018 : Math.min(0.055 + 0.10 * power, thick * 1.25);
-    const at = mark(boneName, near, thick, outward, line, half, isStab ? 0.011 : 0.005 + 0.007 * power, isStab ? 1 : 0.25 + 0.75 * power, false);
-    blood.spray(at, swing, outward, power);
-    hurt(boneName, (12 + 34 * power) * weight * (isStab ? 1.35 : 1), swing, power);
+    const hit = mark(boneName, near, thick, outward, line, Math.min(0.055 + 0.10 * power, thick * 1.25), 0.0035 + 0.0065 * power, 0.008 + 0.010 * power, 0.25 + 0.75 * power, false);
+    bleed(boneName, hit, 0.035 + 0.075 * power, 0.5, 2 + Math.round(4 * power));
+    blood.spray(hit.at, swing, outward, power, 'cut');
+    hurt(boneName, (12 + 34 * power) * weight, swing, power);
 
     // Does it go all the way through?
     let target = boneName === 'head' ? null : ripsAt(boneName);
@@ -870,14 +1163,59 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     }
     if (!target) return;
     const { tough } = PARTS[kindOf(target)];
-    wear[target] = (wear[target] ?? 0) + power * slice * (isStab ? 0.3 : 1) / (tough * Math.max(person.girth, 0.85));
+    wear[target] = (wear[target] ?? 0) + power * slice / (tough * Math.max(person.girth, 0.85));
     if (wear[target] < 1) return;
     // the cut follows the swing, unless the swing went along the limb
     plane.normalize();
     const limb = bones[target] && farEnd(target) ? place(farEnd(target).name, a).sub(place(target, b)).normalize().clone() : null;
     if (limb && plane.dot(limb) < 0) plane.negate();
-    const tilt = !isStab && limb && plane.dot(limb) > 0.45 ? plane : null;
+    const tilt = limb && plane.dot(limb) > 0.45 ? plane : null;
     if (!sever(target, through, swing.clone().multiplyScalar(0.8 + 1.7 * power).addScaledVector(UP, 0.7), false, tilt)) wear[target] = 0.6;
+  }
+
+  // Where all his parts are right now, worked out once per picture and only when a drop comes near.
+  const shape = [];
+  let shaped = -1, moment = 0;
+  /** Whether a drop that flies from one place to another lands on him. If it does, it stays there. */
+  function catches(from, to, one) {
+    if (sinking > 0) return false;
+    place('spine_01', a);
+    if (Math.abs(to.x - a.x) > 1.3 || Math.abs(to.z - a.z) > 1.3 || to.y > a.y + 1.2) return false;
+    if (shaped !== moment) {
+      shaped = moment;
+      let i = 0;
+      eachPart((first, thick) => {
+        const part = (shape[i++] ??= { from: new THREE.Vector3(), to: new THREE.Vector3() });
+        part.bone = first;
+        part.thick = thick;
+        part.from.copy(c);
+        part.to.copy(d);
+        return false;
+      });
+      shape.length = i;
+    }
+    for (const part of shape) {
+      if (!flightHits(from, to, part.from, part.to, part.thick, b)) continue;
+      const at = b.clone();
+      soak.land(part.bone, at, one.speed, one.spray ? 0.0045 : one.size);
+      if (one.spray) for (let i = 0; i < 5; i++) soak.land(part.bone, b.set(at.x + random(-0.07, 0.07), at.y + random(-0.07, 0.07), at.z + random(-0.07, 0.07)), one.speed, random(0.0012, 0.0026));
+      return true;
+    }
+    return false;
+  }
+
+  /** A bloody body that slides over the floor leaves a trail. */
+  function trail() {
+    if (soak.bloody < 0.7 || !moving || asleep) { dragged.ready = false; return; }
+    const open = stumps.find((one) => !one.piece && one.part !== 'finger');
+    if (open) a.copy(open.at).applyMatrix4(bones[open.bone].matrixWorld);
+    else place('spine_02', a);
+    if (a.y > 0.26) { dragged.ready = false; return; }
+    if (!dragged.ready) { dragged.at.copy(a); dragged.ready = true; return; }
+    const far = Math.hypot(a.x - dragged.at.x, a.z - dragged.at.z);
+    if (far < 0.13) return;
+    if (far < 0.8) blood.smear(dragged.at, a, open ? 0.12 + open.thick * 1.6 : 0.2 + Math.min(soak.bloody * 0.08, 0.2));
+    dragged.at.copy(a);
   }
 
   /** Blinking, and a face full of pain when he is hurt. */
@@ -933,8 +1271,11 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
       physics(seconds);
       pull(seconds);
     }
+    moment += 1;
     moveFace(seconds);
-    wounds.update(seconds, blood);
+    wounds.update(seconds, blood, state !== 'dead');
+    soak.update(seconds);
+    trail();
     pump(seconds);
     if (sinking === 0) for (const piece of pieces) piece.update(seconds);
 
@@ -956,7 +1297,7 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
   }
 
   const enemy = {
-    object: body, wounds, person, pieces, holds, appear, update, hitWith, punchWith, keepOut, near, sever, wear, gone, ends,
+    object: body, wounds, person, pieces, holds, soak, blades, catches, appear, update, hitWith, punchWith, keepOut, near, sever, wear, gone, ends,
     wait(seconds) { if (isUp()) { enter('waiting'); clock = -seconds; } },
     /** Lets a dead body sink into the floor. Not while you hold it. */
     sink() { if (!enemy.held) sinking ||= 0.001; },
@@ -965,11 +1306,14 @@ export function makeEnemy({ person, gltf, gore, scene, blood, floorSize, hitPlay
     get state() { return state; },
     get health() { return health; },
     get losing() { return losing; },
+    get punch() { return state === 'punching' ? { name: punch, zone, landed, goal, time: clock * person.speed } : null; },
     get flesh() { return flesh; },
     get deadFor() { return state === 'dead' ? clock : 0; },
     /** Takes him out of the game and frees the memory he used. */
     remove() {
+      for (const one of [...blades]) one.free();
       for (const piece of pieces) piece.remove();
+      soak.dispose();
       scene.remove(body, shadow);
       mixer.stopAllAction();
       for (const part of meshes) {

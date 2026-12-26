@@ -9,7 +9,7 @@ const KNOCKED_OUT = 2.6;   // seconds
 /** `getUp()` is called when you have been knocked out and are about to wake up again. */
 export function makeHealth(head, getUp) {
   // A ball around your head, seen from the inside. It works the same in both eyes.
-  const uniforms = { flash: { value: 0 }, hurt: { value: 0 }, dark: { value: 0 } };
+  const uniforms = { flash: { value: 0 }, hurt: { value: 0 }, dark: { value: 0 }, side: { value: new THREE.Vector3(0, 0, -1) } };
   const screen = new THREE.Mesh(
     new THREE.SphereGeometry(0.6, 32, 24),
     new THREE.ShaderMaterial({
@@ -22,9 +22,11 @@ export function makeHealth(head, getUp) {
       fragmentShader: /* glsl */`
         varying vec3 way;
         uniform float flash, hurt, dark;
+        uniform vec3 side;
         void main() {
           float outer = smoothstep(0.93, 0.62, -normalize(way).z);
-          float red = clamp(flash * (0.30 + 0.70 * outer) + hurt * outer * outer * 0.6, 0.0, 0.92);
+          float near = smoothstep(-0.2, 0.95, dot(normalize(way), side)); // most of it is on the side where you were hit
+          float red = clamp(flash * (0.12 + 0.45 * outer + 0.75 * near * near) + hurt * outer * outer * 0.6, 0.0, 0.92);
           gl_FragColor = vec4(mix(vec3(0.42, 0.0, 0.0), vec3(0.0), dark), max(red, dark));
         }`,
     }),
@@ -41,8 +43,10 @@ export function makeHealth(head, getUp) {
   return {
     get health() { return health; },
     get knockedOut() { return out > 0; },
-    hit(damage) {
+    /** `from` is where the hit came from, seen from your head. */
+    hit(damage, from = null) {
       if (out > 0) return;
+      if (from) uniforms.side.value.copy(from).normalize();
       health -= damage;
       sinceHit = 0;
       uniforms.flash.value = 1;

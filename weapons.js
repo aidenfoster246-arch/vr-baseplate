@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=7';
+import { makeCoat } from './blood.js?v=8';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it
@@ -33,8 +33,8 @@ const turned = (q, angle) => new THREE.Quaternion().setFromAxisAngle(new THREE.V
  * twoHands: whether you can hold it with both hands at once
  */
 const KINDS = {
-  sword: { file: 'sword', handle: 0.139, length: 1.05, safe: 0.25, hurts: [[0, 0.25], [0, 1.05]], thick: 0.022, damage: 1, slice: 1, wait: 0.28, twoHands: true },
-  dagger: { file: 'dagger', handle: 0.079, length: 0.36, safe: 0.145, hurts: [[0, 0.145], [0, 0.36]], thick: 0.015, damage: 0.72, slice: 0.45, wait: 0.3 },
+  sword: { file: 'sword', handle: 0.139, length: 1.05, safe: 0.25, hurts: [[0, 0.25], [0, 1.05]], thick: 0.022, bladeWide: 0.024, damage: 1, slice: 1, wait: 0.28, twoHands: true },
+  dagger: { file: 'dagger', handle: 0.079, length: 0.36, safe: 0.145, hurts: [[0, 0.145], [0, 0.36]], thick: 0.015, bladeWide: 0.0155, damage: 0.72, slice: 0.45, wait: 0.3 },
   hammer: { file: 'hammer', handle: 0.10, length: 0.412, safe: 0.34, hurts: [[-0.085, 0.385], [0.084, 0.392]], thick: 0.019, damage: 1, slice: 0, blunt: true, fat: 0.02, wait: 0.34, twoHands: true },
   dusters: { file: 'dusters', half: 0.055, thick: 0.007, damage: 1, wait: 0.2 },
 };
@@ -72,6 +72,8 @@ export function makeWeapons(scene, player, floorSize) {
     },
     letGo(hand) { hand.userData.weapon?.letGo(hand); },
     update(seconds, headAt) { for (const weapon of weapons) weapon.update(seconds, headAt); },
+    /** Weapons that are left in somebody move along with him. */
+    settle() { for (const weapon of weapons) weapon.settle(); },
   };
 }
 
@@ -105,6 +107,7 @@ function makeWeapon(spot, load, scene, player, floorSize) {
   let settling = 1;                 // from 0 to 1 while it settles in your hand
   const grabPosition = new THREE.Vector3(), grabTurn = new THREE.Quaternion(), wantedPosition = new THREE.Vector3(), wantedTurn = new THREE.Quaternion();
   let falling = false;
+  let lodged = null;                // where it sits, seen from the bone it is stuck in
   let untouched = 0;
   const speed = new THREE.Vector3();
   const spin = new THREE.Vector3();
@@ -116,6 +119,8 @@ function makeWeapon(spot, load, scene, player, floorSize) {
   const line = new THREE.Line3();
 
   function putBack() {
+    weapon?.stuck?.free();
+    lodged = null;
     falling = false;
     untouched = 0;
     speed.set(0, 0, 0);
@@ -254,6 +259,12 @@ function makeWeapon(spot, load, scene, player, floorSize) {
     lastTurn.copy(turn);
   }
 
+  function settle() {
+    if (!lodged || !weapon.stuck || hands.length) return;
+    basis.multiplyMatrices(weapon.stuck.bone.matrixWorld, lodged).decompose(thing.position, thing.quaternion, side);
+    thing.updateMatrixWorld(true);
+  }
+
   function fall(seconds) {
     speed.y -= GRAVITY * seconds;
     thing.position.addScaledVector(speed, seconds);
@@ -302,21 +313,41 @@ function makeWeapon(spot, load, scene, player, floorSize) {
   const path = isLong
     ? makePath(thing, player, new THREE.Vector3(...hurts[0], 0), new THREE.Vector3(...hurts[1], 0))
     : { restart() {}, follow() {} };
+  let weapon = null;
   putBack();
 
-  const weapon = {
+  weapon = {
     kind: spot.kind, damage: kind.damage, slice: kind.slice, blunt: !!kind.blunt, thick: kind.fat ?? 0, wait: kind.wait, isLong, object: thing, coat, path, hands,
+    bladeWide: kind.bladeWide,
+    stuck: null,  // what it is stuck in
     cooling: 0,   // seconds until it can hurt again
     dripping: 0,  // seconds it still drips
     distanceTo, hold, letGo, putBack,
-    get dangerous() { return isLong && (hands.length > 0 || falling); },
+    /** Throws it with a speed. */
+    throwAt(way) { letGo(); speed.copy(way); spin.set(0, 0, 0); falling = true; path.restart(); },
+    get dangerous() { return isLong && !weapon.stuck && (hands.length > 0 || falling); },
+    settle,
     update(seconds, headAt) {
       if (seconds <= 0) return;
       weapon.cooling -= seconds;
+      if (weapon.stuck && !hands.length) { // you left it in him
+        if (!lodged) {
+          thing.updateMatrixWorld(true);
+          lodged = weapon.stuck.bone.matrixWorld.clone().invert().multiply(thing.matrixWorld);
+          weapon.stuck.leave(true);
+          falling = false;
+        }
+        settle();
+        untouched = 0;
+      } else if (lodged) {
+        lodged = null;
+        if (weapon.stuck) weapon.stuck.leave(false);
+        else if (!hands.length) { falling = true; speed.set(0, 0, 0); spin.set(0, 0, 0); }
+      }
       if (hands.length) {
         stayInHand(seconds);
         followHand(seconds);
-      }
+      } else if (lodged) settle();
       else if (falling) {
         const steps = Math.ceil(seconds * 60); // small steps, so it can't fall through the table
         for (let i = 0; i < steps && falling; i++) fall(seconds / steps);
@@ -336,7 +367,7 @@ function makeWeapon(spot, load, scene, player, floorSize) {
  * Only swinging counts: running or turning around with it doesn't.
  */
 export function makePath(object, player, first, second) {
-  const path = { from: new THREE.Vector3(), to: new THREE.Vector3(), oldFrom: new THREE.Vector3(), oldTo: new THREE.Vector3(), restart, follow, speedAt };
+  const path = { from: new THREE.Vector3(), to: new THREE.Vector3(), oldFrom: new THREE.Vector3(), oldTo: new THREE.Vector3(), edge: new THREE.Vector3(), restart, follow, speedAt };
   const reach = Math.max(first.distanceTo(second), 0.001);
   const near = [new THREE.Vector3(), new THREE.Vector3()], before = [new THREE.Vector3(), new THREE.Vector3()], speeds = [new THREE.Vector3(), new THREE.Vector3()];
   const step = new THREE.Vector3(), way = new THREE.Quaternion();
@@ -354,6 +385,7 @@ export function makePath(object, player, first, second) {
     object.updateWorldMatrix(true, false);
     path.from.copy(first).applyMatrix4(object.matrixWorld);
     path.to.copy(second).applyMatrix4(object.matrixWorld);
+    path.edge.setFromMatrixColumn(object.matrixWorld, 0).normalize().add(path.from); // which way the flat of the blade lies
     if (held) player.getWorldQuaternion(way);
     [path.from, path.to].forEach((point, i) => {
       before[i].copy(near[i]);

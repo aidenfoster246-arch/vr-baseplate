@@ -112,9 +112,13 @@ export function makePersonLookReal(model, grime) {
     part.castShadow = part.receiveShadow = true;
     const look = part.material;
     part.morphTargetInfluences?.fill(0);
-    if (look.name === 'Skin' || look.name === 'Hand') makeSkin(look);
-    if (look.name === 'Hand') look.normalScale?.set(0.4, 0.4);
-    if (/Clothes|Sleeve/.test(look.name)) makeCloth(look, grime);
+    if (look.name === 'Skin' || look.name === 'Arms') makeSkin(look);
+    if (/Clothes/.test(look.name)) makeCloth(look, grime);
+    if (look.name === 'Clothes') { // clothes win from skin that is only just under them
+      look.polygonOffset = true;
+      look.polygonOffsetFactor = -0.5;
+      look.polygonOffsetUnits = -1300;
+    }
     if (look.name === 'Eyes') {
       look.roughness = 0.06;
       look.envMapIntensity = 1.3;

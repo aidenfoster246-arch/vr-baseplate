@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=7';
-import { makeCrowd } from './crowd.js?v=7';
-import { makeHands } from './hands.js?v=7';
-import { makeHealth } from './health.js?v=7';
-import { keepOffTable, makeWeapons } from './weapons.js?v=7';
-import { makeWorld } from './world.js?v=7';
+import { makeBlood } from './blood.js?v=8';
+import { makeCrowd } from './crowd.js?v=8';
+import { makeHands } from './hands.js?v=8';
+import { makeHealth } from './health.js?v=8';
+import { makeMe } from './me.js?v=8';
+import { keepOffTable, makeWeapons } from './weapons.js?v=8';
+import { SUN, makeWorld } from './world.js?v=8';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -88,7 +89,8 @@ function holdOn(time) {
     if (hold.ripped) { // it came off
       hold.ripped = false;
       buzz(grip, 1, 260);
-      hands.find((hand) => hand.grip === grip)?.coat.add(0.3);
+      me.stain(grip.userData.side, 'palm', 1);
+      me.stain(grip.userData.side, 'palm', 1);
     } else if (hold.pulling > 0.05 && time > (grip.userData.nextBuzz ?? 0)) {
       grip.userData.nextBuzz = time + 0.06;
       buzz(grip, Math.min(0.12 + 0.35 * hold.pulling + 0.5 * hold.torn, 1), 45);
@@ -100,15 +102,37 @@ function holdOn(time) {
 const headAt = new THREE.Vector3();
 const dropAt = new THREE.Vector3();
 const dropSpeed = new THREE.Vector3(0, -0.2, 0);
-const blood = makeBlood(scene, BASEPLATE_SIZE);
+const hitFrom = new THREE.Vector3();
+const bladeSpeed = new THREE.Vector3();
+const sheet = (name) => {
+  const picture = new THREE.TextureLoader().load(`./textures/${name}.webp`, (texture) => renderer.initTexture(texture));
+  picture.anisotropy = 4;
+  return picture;
+};
+const me = makeMe({ scene, renderer, head, grips, blood: () => blood });
+const blood = makeBlood({
+  scene,
+  floorSize: BASEPLATE_SIZE,
+  sheets: { splash: sheet('splash'), marks: sheet('splats') },
+  sun: SUN,
+  catchers: () => [me, crowd.enemy, ...crowd.bodies].filter(Boolean), // drops can land on you too
+});
 const crowd = makeCrowd({
   scene,
   renderer,
   blood,
   floorSize: BASEPLATE_SIZE,
-  hitPlayer(damage) {
-    health.hit(damage);
-    for (const grip of grips) buzz(grip, 1, 160);
+  you: me,
+  hitPlayer(damage, zone, from) {
+    const onHead = /head|chin|jaw/.test(zone);
+    // which side it came from: a hook lands on the side of your head
+    hitFrom.copy(from).setY(headAt.y - (onHead ? 0 : 0.6));
+    if (zone === 'chin') hitFrom.y -= 0.9;
+    head.worldToLocal(hitFrom);
+    if (zone.endsWith('L')) hitFrom.x -= hitFrom.length() * 1.3;
+    if (zone.endsWith('R')) hitFrom.x += hitFrom.length() * 1.3;
+    health.hit(damage, hitFrom);
+    for (const grip of grips) buzz(grip, onHead ? 1 : 0.7, onHead ? 160 : 110);
   },
 });
 const health = makeHealth(head, () => {
@@ -129,40 +153,50 @@ function fight(seconds) {
   head.getWorldPosition(headAt);
 
   for (const weapon of weapons.all) {
-    if (weapon.dangerous && weapon.cooling <= 0) {
+    if (weapon.stuck) { // it is in him: he moves with your hand
+      weapon.stuck.update(seconds, weapon.path);
+      weapon.dripping = 6;
+      for (const { hand: grip } of weapon.hands) if (Math.random() < seconds * 9) buzz(grip, 0.25, 40);
+    } else if (weapon.dangerous && weapon.cooling <= 0) {
       const power = attack((target) => target.hitWith(weapon.path, weapon));
       if (power > 0) {
         weapon.cooling = weapon.wait;
-        weapon.dripping = 5;
+        weapon.dripping = 6;
         weapon.coat.add(0.16 + 0.22 * power);
-        for (const { hand: grip } of weapon.hands) {
-          hands.find((hand) => hand.grip === grip)?.coat.add(0.05 * power);
-          buzz(grip, 0.5 + 0.5 * power, weapon.blunt ? 140 : 90);
-        }
+        for (const { hand: grip } of weapon.hands) buzz(grip, 0.5 + 0.5 * power, weapon.blunt ? 140 : 90);
       }
     }
-    // A bloody blade drips from its point for a while.
-    if (weapon.dripping > 0) {
+    // A bloody weapon drips, and a fast swing flings the blood off it.
+    if (weapon.dripping > 0 && weapon.isLong) {
       weapon.dripping -= seconds;
-      if (Math.random() < seconds * weapon.dripping * 2.4) {
-        blood.drop(dropAt.lerpVectors(weapon.path.from, weapon.path.to, 0.55 + 0.45 * Math.random() ** 0.4), dropSpeed, 0.0025 + Math.random() * 0.002);
+      const along = 0.35 + 0.65 * Math.random() ** 0.5;
+      if (Math.random() < seconds * weapon.dripping * 2.6) blood.drop(dropAt.lerpVectors(weapon.path.from, weapon.path.to, along), dropSpeed, 0.0022 + Math.random() * 0.0022);
+      const quick = weapon.path.speedAt(weapon.path.to, bladeSpeed).length();
+      if (quick > 3.2 && weapon.hands.length && !weapon.stuck) {
+        for (let left = seconds * weapon.dripping * quick * 1.6; left > Math.random(); left--) {
+          dropAt.lerpVectors(weapon.path.from, weapon.path.to, 0.3 + 0.7 * Math.random());
+          blood.fling(dropAt, weapon.path.speedAt(dropAt, bladeSpeed), weapon.coat.level);
+        }
       }
     }
   }
 
   for (const hand of hands) {
+    // holding something that bleeds makes your hand red
+    if (hand.grip.userData.holding && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
     if (!hand.isFist || hand.cooling > 0) continue;
     const dusters = hand.weapon;
     const power = attack((target) => target.punchWith(hand.path, !!dusters));
     if (power > 0) {
       hand.cooling = 0.24;
-      hand.coat.add((dusters ? 0.09 : 0.05) * power);
+      me.stain(hand.side, 'fist', (dusters ? 0.9 : 0.45) * power);
       dusters?.coat.add(0.16 * power);
       buzz(hand.grip, 0.6 + 0.4 * power, 110);
     }
   }
 
   crowd.update(seconds, head, headAt, renderer.xr.isPresenting && !health.knockedOut);
+  weapons.settle();
   crowd.enemy?.keepOut(headAt, player.position);
   health.update(seconds);
   world.follow(headAt);
@@ -261,6 +295,7 @@ renderer.setAnimationLoop((time) => {
   holdOn(time / 1000);
   weapons.update(seconds, headAt);
   for (const hand of hands) hand.update(seconds);
+  me.update(seconds, renderer.xr.isPresenting);
   fight(seconds);
   blood.update(seconds);
   renderer.render(scene, head);
@@ -306,6 +341,7 @@ enter.addEventListener('click', async () => {
       pace.set(0, 0, 0);
       turning = 0;
       player.rotation.set(0, 0, 0);
+      me.jump();
       showEnemyAtMenu();
       menu.hidden = false;
       head.position.set(0, 1.7, 0);
