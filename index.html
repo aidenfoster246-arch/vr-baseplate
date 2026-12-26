@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VR Baseplate</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #8fb8dc; color: #14202b; font: 18px/1.5 system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; display: block; }
+  main[hidden] { display: none !important; }
+  main { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
+  h1 { margin: 0; font-size: 44px; line-height: 1.1; }
+  p { margin: 0; max-width: 34em; text-wrap: balance; }
+  button { min-height: 76px; padding: 0 48px; border: 0; border-radius: 14px; background: #14202b; color: #fff; font: 700 26px system-ui, sans-serif; cursor: pointer; }
+  button:hover { background: #2a4259; }
+  button:focus-visible { outline: 4px solid #fff; outline-offset: 4px; }
+  button:disabled { background: #5f7385; cursor: default; }
+</style>
+</head>
+<body>
+<main id="menu">
+  <h1>VR Baseplate</h1>
+  <button id="enter" disabled>Checking for VR…</button>
+  <p id="help">Left thumbstick walks the way you look. Turn with your real body.</p>
+</main>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
+<script type="module" src="./game.js"></script>
+</body>
+</html>
