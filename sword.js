@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
+import { makeBladeBlood } from './blood.js?v=5';
 
 // Everything is in metres.
 const REACH = 0.25;                                   // how close your hand must be
@@ -13,6 +14,7 @@ const SWORD_LENGTH = 1.05;
 const HANDLE = 0.141;                                 // height of the middle of the handle
 const POMMEL_END = -HANDLE;                           // ends of the sword, measured from the handle
 const TIP_END = SWORD_LENGTH - HANDLE;
+const BLADE_START = 0.25 - HANDLE;                    // where the guard ends and the blade begins
 
 // A held sword points out past your thumb, with its edge facing forward.
 const IN_HAND = new THREE.Quaternion()
@@ -23,17 +25,20 @@ const IN_HAND = new THREE.Quaternion()
  * Adds the sword to the scene. Its origin is the middle of the handle and the blade points along +Y.
  * `reflections` is what the metal mirrors, so it shines.
  */
-export function makeSword(scene, floorSize, reflections) {
+export function makeSword(scene, player, floorSize, reflections) {
   const sword = new THREE.Group();
   scene.add(sword);
   new GLTFLoader().load('./models/sword.glb', ({ scene: model }) => {
     model.position.y = -HANDLE;
     model.traverse((part) => {
-      if (part.isMesh) part.material.envMap = reflections;
+      if (!part.isMesh) return;
+      part.material.envMap = reflections;
+      if (/Steel|Edge/.test(part.material.name)) bloodOnBlade.paintOn(part.material);
     });
     sword.add(model);
   });
 
+  const bloodOnBlade = makeBladeBlood(BLADE_START + HANDLE, SWORD_LENGTH);
   let holder = null;    // the hand holding it
   let falling = false;
   const speed = new THREE.Vector3();
@@ -74,6 +79,7 @@ export function makeSword(scene, floorSize, reflections) {
     hand.add(sword);
     sword.position.set(0, 0, 0);
     sword.quaternion.copy(IN_HAND);
+    tracked = false;
     speed.set(0, 0, 0);
     spin.set(0, 0, 0);
     sword.getWorldPosition(lastPosition);
@@ -85,6 +91,7 @@ export function makeSword(scene, floorSize, reflections) {
   function letGo(hand = holder) {
     if (!holder || hand !== holder) return;
     scene.attach(sword);
+    tracked = false;
     holder = null;
     falling = true;
   }
@@ -145,11 +152,62 @@ export function makeSword(scene, floorSize, reflections) {
     }
   }
 
+  // Where the blade is and was, so the game can tell what a swing passed through.
+  const path = { from: new THREE.Vector3(), to: new THREE.Vector3(), oldFrom: new THREE.Vector3(), oldTo: new THREE.Vector3(), speedAt };
+  const localFrom = new THREE.Vector3(), localTo = new THREE.Vector3(), oldLocalFrom = new THREE.Vector3(), oldLocalTo = new THREE.Vector3();
+  const speedFrom = new THREE.Vector3(), speedTo = new THREE.Vector3();
+  let tracked = false;
+
+  /** How fast the blade moves at a point on it. Only swinging counts: running or turning with it doesn't. */
+  function speedAt(point, target) {
+    const along = point.distanceTo(path.from) / (TIP_END - BLADE_START);
+    return target.lerpVectors(speedFrom, speedTo, THREE.MathUtils.clamp(along, 0, 1));
+  }
+
+  function followBlade(seconds) {
+    path.oldFrom.copy(path.from);
+    path.oldTo.copy(path.to);
+    oldLocalFrom.copy(localFrom);
+    oldLocalTo.copy(localTo);
+    sword.updateWorldMatrix(true, false);
+    path.from.set(0, BLADE_START, 0).applyMatrix4(sword.matrixWorld);
+    path.to.set(0, TIP_END, 0).applyMatrix4(sword.matrixWorld);
+    localFrom.copy(path.from);
+    localTo.copy(path.to);
+    if (holder) {
+      player.worldToLocal(localFrom);
+      player.worldToLocal(localTo);
+    }
+    if (!tracked) {
+      tracked = true;
+      path.oldFrom.copy(path.from);
+      path.oldTo.copy(path.to);
+      speedFrom.set(0, 0, 0);
+      speedTo.set(0, 0, 0);
+      return;
+    }
+    const blend = Math.min(seconds * 40, 1);
+    side.subVectors(localFrom, oldLocalFrom).divideScalar(seconds);
+    up.subVectors(localTo, oldLocalTo).divideScalar(seconds);
+    if (holder) {
+      player.getWorldQuaternion(change);
+      side.applyQuaternion(change);
+      up.applyQuaternion(change);
+    }
+    speedFrom.lerp(side, blend);
+    speedTo.lerp(up, blend);
+  }
+
   function update(seconds) {
     if (seconds <= 0) return;
     if (holder) followHand(seconds);
     else if (falling) fall(seconds);
+    followBlade(seconds);
   }
 
-  return { object: sword, grab, letGo, update, get holder() { return holder; } };
+  return {
+    object: sword, grab, letGo, update, blade: path, blood: bloodOnBlade.level,
+    get holder() { return holder; },
+    get moving() { return !!holder || falling; },
+  };
 }

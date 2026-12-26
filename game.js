@@ -1,13 +1,18 @@
 import * as THREE from 'three';
-import { makeSword } from './sword.js';
+import { makeBlood } from './blood.js?v=5';
+import { makeEnemy } from './enemy.js?v=5';
+import { makeHealth } from './health.js?v=5';
+import { makeSword } from './sword.js?v=5';
 
 // Change these to tune how the game feels. Everything is in metres.
-const WALK_SPEED = 3.5;       // metres per second at full thumbstick
-const RUN_SPEED = 6;          // the same, while you hold the left trigger
+const WALK_SPEED = 5.5;       // metres per second at full thumbstick
+const RUN_SPEED = 10;         // the same, while you hold the left trigger
+const TURN_SPEED = 130;       // degrees per second at full right thumbstick
 const HAND_BALL_SIZE = 0.1;   // how wide the ball hands are
 const BASEPLATE_SIZE = 100;   // how wide the baseplate is
 const STICK_DEAD_ZONE = 0.2;  // ignore tiny thumbstick drift
 const EDGE_DISTANCE = 0.3;    // stop this far from the edge
+const FIRST_WAIT = 5;         // seconds you get to grab the sword before the enemy comes
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.xr.enabled = true;
@@ -30,18 +35,67 @@ scene.add(player);
 
 const ballShape = new THREE.SphereGeometry(HAND_BALL_SIZE / 2, 32, 20);
 const ballMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-const sword = makeSword(scene, BASEPLATE_SIZE, makeReflections());
+const reflections = makeReflections();
+const sword = makeSword(scene, player, BASEPLATE_SIZE, reflections);
+const hands = [];
 for (const i of [0, 1]) {
   const hand = renderer.xr.getControllerGrip(i); // follows your controller
   hand.add(new THREE.Mesh(ballShape, ballMaterial));
   player.add(hand);
+  hands.push(hand);
+  hand.addEventListener('connected', (event) => { hand.userData.gamepad = event.data?.gamepad; });
 
   // Squeeze the grip button to pick up the sword, let go to drop it.
-  hand.addEventListener('squeezestart', (event) => {
-    if (sword.grab(hand)) event.data?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 60);
+  hand.addEventListener('squeezestart', () => {
+    if (sword.grab(hand)) buzz(hand, 0.6, 60);
   });
   hand.addEventListener('squeezeend', () => sword.letGo(hand));
   hand.addEventListener('disconnected', () => sword.letGo(hand));
+}
+
+/** Makes a controller vibrate. */
+function buzz(hand, strength, milliseconds) {
+  hand?.userData.gamepad?.hapticActuators?.[0]?.pulse?.(strength, milliseconds);
+}
+
+// --- The enemy, the blood and your own health
+const headAt = new THREE.Vector3();
+const blood = makeBlood(scene, BASEPLATE_SIZE, reflections);
+const enemy = makeEnemy({
+  scene,
+  blood,
+  floorSize: BASEPLATE_SIZE,
+  hitPlayer(damage) {
+    health.hit(damage);
+    for (const hand of hands) buzz(hand, 1, 160);
+  },
+});
+const health = makeHealth(head, () => enemy.appear(head.getWorldPosition(headAt), undefined, 9));
+let bladeDrips = 0;
+
+function fight(seconds) {
+  head.getWorldPosition(headAt);
+  if (sword.moving) {
+    const power = enemy.cutWith(sword.blade);
+    if (power > 0) {
+      sword.blood.value = Math.min(sword.blood.value + 0.16 + 0.22 * power, 0.92);
+      bladeDrips = 5;
+      buzz(sword.holder, 0.5 + 0.5 * power, 90);
+    }
+  }
+
+  // A bloody blade drips from its point for a while.
+  if (bladeDrips > 0) {
+    bladeDrips -= seconds;
+    if (Math.random() < seconds * bladeDrips * 2.4) {
+      const along = 0.55 + 0.45 * Math.random() ** 0.4;
+      blood.drop(looking.lerpVectors(sword.blade.from, sword.blade.to, along), headPosition.set(0, -0.2, 0), 0.0025 + Math.random() * 0.002);
+    }
+  }
+
+  enemy.update(seconds, headAt, renderer.xr.isPresenting && !health.knockedOut);
+  enemy.keepOut(headAt, player.position);
+  health.update(seconds);
 }
 
 function makeBaseplate() {
@@ -112,15 +166,15 @@ function makeReflections() {
   return texture;
 }
 
-/** The left thumbstick (or trackpad), as right/forward from -1 to 1, and whether the left trigger is held. */
-function readStick() {
+/** One hand's thumbstick (or trackpad), from -1 to 1, and whether its trigger is held. */
+function readStick(hand) {
   for (const source of renderer.xr.getSession()?.inputSources ?? []) {
     const axes = source.gamepad?.axes;
-    if (source.handedness !== 'left' || !axes) continue;
+    if (source.handedness !== hand || !axes) continue;
     const [x, y] = axes.length >= 4 ? [axes[2], axes[3]] : [axes[0] ?? 0, axes[1] ?? 0];
-    if (Math.hypot(x, y) > STICK_DEAD_ZONE) return { right: x, forward: -y, run: source.gamepad.buttons[0]?.value > 0.5 };
+    return { x, y, trigger: source.gamepad.buttons[0]?.value > 0.5 };
   }
-  return null;
+  return { x: 0, y: 0, trigger: false };
 }
 
 const looking = new THREE.Vector3();
@@ -129,13 +183,13 @@ const facing = new THREE.Euler(0, 0, 0, 'YXZ');
 const turn = new THREE.Quaternion();
 
 function walk(seconds) {
-  const stick = readStick();
-  if (!stick) return;
+  const stick = readStick('left');
+  if (Math.hypot(stick.x, stick.y) < STICK_DEAD_ZONE) return;
 
   // Walk the way you are looking, staying flat even when you look up or down.
   facing.setFromQuaternion(head.getWorldQuaternion(turn));
-  looking.set(stick.right, 0, -stick.forward).applyAxisAngle(THREE.Object3D.DEFAULT_UP, facing.y);
-  const step = looking.multiplyScalar((stick.run ? RUN_SPEED : WALK_SPEED) * seconds);
+  looking.set(stick.x, 0, stick.y).applyAxisAngle(THREE.Object3D.DEFAULT_UP, facing.y);
+  const step = looking.multiplyScalar((stick.trigger ? RUN_SPEED : WALK_SPEED) * seconds);
 
   // Don't walk off the edge of the baseplate.
   const limit = BASEPLATE_SIZE / 2 - EDGE_DISTANCE;
@@ -146,12 +200,30 @@ function walk(seconds) {
   }
 }
 
+/** The right thumbstick turns you around, spinning about your own head. */
+function turnAround(seconds) {
+  const { x } = readStick('right');
+  if (Math.abs(x) < STICK_DEAD_ZONE) return;
+
+  const before = head.getWorldPosition(headPosition).clone();
+  player.rotation.y -= THREE.MathUtils.degToRad(TURN_SPEED) * x * seconds;
+  player.updateMatrixWorld(true);
+  head.getWorldPosition(headPosition);
+  player.position.x += before.x - headPosition.x;
+  player.position.z += before.z - headPosition.z;
+}
+
 let last = 0;
 renderer.setAnimationLoop((time) => {
   const seconds = Math.min((time - last) / 1000, 0.1);
   last = time;
-  if (renderer.xr.isPresenting) walk(seconds);
+  if (renderer.xr.isPresenting) {
+    turnAround(seconds);
+    walk(seconds);
+  }
   sword.update(seconds);
+  fight(seconds);
+  blood.update(seconds);
   renderer.render(scene, head);
 });
 
@@ -164,6 +236,12 @@ function fitWindow() {
 }
 addEventListener('resize', fitWindow);
 fitWindow();
+
+/** While you look at the menu, he stands next to it and waits. */
+function showEnemyBehindMenu() {
+  enemy.appear(headAt.set(0, 1.7, 0), Math.PI - 0.5, 3.6);
+}
+showEnemyBehindMenu();
 
 // --- The Enter VR button
 const menu = document.getElementById('menu');
@@ -184,6 +262,8 @@ enter.addEventListener('click', async () => {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     session.addEventListener('end', () => {
       sword.letGo();
+      health.reset();
+      showEnemyBehindMenu();
       menu.hidden = false;
       head.position.set(0, 1.7, 0);
       head.rotation.set(0, 0, 0);
@@ -192,6 +272,10 @@ enter.addEventListener('click', async () => {
     });
     await renderer.xr.setSession(session);
     menu.hidden = true;
+    enemy.appear(head.getWorldPosition(headAt), Math.PI, 7);
+    enemy.wait(FIRST_WAIT);
+    blood.warmUp();
+    health.reset();
   } catch (error) {
     help.textContent = `VR could not start: ${error.message}`;
     enter.disabled = false;
