@@ -44,6 +44,7 @@ export function makeWounds() {
     woundStart: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector4()) }, // w: seconds it has bled
     woundEnd: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector4()) },   // w: how wide it is
     woundOut: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector3(0, 0, 1)) },
+    woundBlunt: { value: new Array(MAX_WOUNDS).fill(0) }, // 1: from a punch, so it bruises and hardly bleeds
     woundCount: { value: 0 },
   };
   const wounds = [];
@@ -53,19 +54,20 @@ export function makeWounds() {
 uniform vec4 woundStart[${MAX_WOUNDS}];
 uniform vec4 woundEnd[${MAX_WOUNDS}];
 uniform vec3 woundOut[${MAX_WOUNDS}];
+uniform float woundBlunt[${MAX_WOUNDS}];
 uniform int woundCount;`;
 
   const paint = /* glsl */`
 {
   vec3 p = vBloodPosition;
-  float soaked = 0.0, open = 0.0;
+  float soaked = 0.0, open = 0.0, bruised = 0.0;
   if (woundCount > 0) {
     float coarse = bloodNoise(p * 34.0), fine = bloodNoise(p * 150.0);
     float streaks = bloodNoise(vec3(p.x * 62.0, p.y * 3.0, p.z * 62.0));
     for (int i = 0; i < ${MAX_WOUNDS}; i++) {
       if (i >= woundCount) break;
       vec3 a = woundStart[i].xyz, ab = woundEnd[i].xyz - a, outward = woundOut[i];
-      float age = woundStart[i].w, wide = woundEnd[i].w;
+      float age = woundStart[i].w, wide = woundEnd[i].w, blunt = woundBlunt[i];
       float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
       vec3 d = p - (a + ab * t);
       float depth = dot(d, outward);
@@ -75,8 +77,9 @@ uniform int woundCount;`;
       float r = length(d) + around * (0.05 + 0.07 * coarse);
       float flow = 1.0 - exp(-age * 0.45);
       float gash = wide * sqrt(max(4.0 * t * (1.0 - t), 0.02));
-      open = max(open, 1.0 - smoothstep(gash * 0.55, gash, r + (fine - 0.5) * 0.006));
-      float reach = 0.016 + 0.062 * flow + wide * 1.2;
+      open = max(open, (1.0 - blunt) * (1.0 - smoothstep(gash * 0.55, gash, r + (fine - 0.5) * 0.006)));
+      bruised = max(bruised, blunt * min(age * 1.5, 1.0) * (1.0 - smoothstep(0.012, 0.050, r + (coarse - 0.5) * 0.02)));
+      float reach = mix(0.016 + 0.062 * flow + wide * 1.2, wide * (0.6 + 0.9 * flow), blunt);
       soaked = max(soaked, 1.0 - smoothstep(reach * 0.62, reach, r + (coarse - 0.5) * reach * 1.1 + (fine - 0.5) * 0.012));
 
       // Blood running down from the cut, in thin uneven streams.
@@ -84,9 +87,10 @@ uniform int woundCount;`;
       vec3 above = a + ab * s;
       float below = above.y - p.y;
       float aside = length((p.xz - above.xz) - outward.xz * dot(p.xz - above.xz, outward.xz));
-      float run = flow * (0.05 + 0.75 * streaks * streaks);
+      float run = flow * (0.05 + 0.75 * streaks * streaks) * mix(1.0, wide * 26.0, blunt);
       soaked = max(soaked, step(0.0, below) * smoothstep(0.50, 0.60, streaks) * (1.0 - smoothstep(run * 0.85, run, below)) * (1.0 - smoothstep(0.016, 0.034, aside + around * 0.05)));
     }
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.34, 0.40), bruised * 0.85);
     vec3 wet = mix(vec3(0.19, 0.0035, 0.0035), vec3(0.052, 0.0006, 0.001), clamp(soaked * 0.75 + fine * 0.35, 0.0, 1.0));
     diffuseColor.rgb = mix(diffuseColor.rgb, wet, soaked * 0.96);
     diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.010, 0.0, 0.0), vec3(0.20, 0.010, 0.009), smoothstep(0.42, 0.85, fine)), open);
@@ -99,12 +103,13 @@ uniform int woundCount;`;
     /** Lets a material show these cuts. */
     paintOn(material) { paintBlood(material, uniforms, declarations, paint); },
     /** Adds a cut. `bone` carries it, and `start`, `end` and `outward` are in the body's rest pose. */
-    add(bone, inverse, start, end, outward, width, strength) {
+    add(bone, inverse, start, end, outward, width, strength, blunt = false) {
       const i = next % MAX_WOUNDS;
       next += 1;
       uniforms.woundStart.value[i].set(start.x, start.y, start.z, 0);
       uniforms.woundEnd.value[i].set(end.x, end.y, end.z, width);
       uniforms.woundOut.value[i].copy(outward);
+      uniforms.woundBlunt.value[i] = blunt ? 1 : 0;
       uniforms.woundCount.value = Math.min(next, MAX_WOUNDS);
       wounds[i] = { bone, local: start.clone().lerp(end, 0.5).applyMatrix4(inverse), outward: outward.clone().transformDirection(inverse), strength, age: 0, wait: 0 };
     },
@@ -134,21 +139,26 @@ uniform int woundCount;`;
   };
 }
 
-/** Blood that covers the blade more with every hit. The blade runs from `from` to `to` along +Y. */
-export function makeBladeBlood(from, to) {
-  const uniforms = { bladeBlood: { value: 0 } };
+/**
+ * Blood that covers a thing more with every hit: a blade, a fist or knuckle dusters.
+ * `along` is GLSL that says how far a point `p` is from the clean end (0) to the end that hits (1).
+ */
+export function makeCoat(along) {
+  const uniforms = { bloodCoat: { value: 0 } };
   const paint = /* glsl */`
 {
   vec3 p = vBloodPosition;
-  float along = clamp((p.y - ${from.toFixed(3)}) / ${(to - from).toFixed(3)}, 0.0, 1.0);
-  float n = bloodNoise(vec3(p.x * 90.0, p.y * 11.0, p.z * 90.0)) * 0.6 + bloodNoise(p * 60.0) * 0.4;
-  float cover = bladeBlood * smoothstep(0.02, 0.35, along);
-  bloodWet = smoothstep(1.0 - cover, 1.0 - cover + 0.10, n + 0.06) * step(0.001, bladeBlood);
+  float along = clamp(${along}, 0.0, 1.0);
+  float n = bloodNoise(vec3(p.x * 90.0, p.y * 24.0, p.z * 90.0)) * 0.6 + bloodNoise(p * 60.0) * 0.4;
+  float cover = bloodCoat * smoothstep(0.02, 0.4, along);
+  bloodWet = smoothstep(1.0 - cover, 1.0 - cover + 0.10, n + 0.06) * step(0.001, bloodCoat);
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.16, 0.002, 0.002), vec3(0.05, 0.0005, 0.001), n), bloodWet * 0.97);
 }`;
   return {
-    level: uniforms.bladeBlood,
-    paintOn(material) { paintBlood(material, uniforms, 'uniform float bladeBlood;', paint); },
+    /** Adds blood, but never covers it completely. */
+    add(amount) { uniforms.bloodCoat.value = Math.min(uniforms.bloodCoat.value + amount, 0.92); },
+    get level() { return uniforms.bloodCoat.value; },
+    paintOn(material) { paintBlood(material, uniforms, 'uniform float bloodCoat;', paint); },
   };
 }
 
