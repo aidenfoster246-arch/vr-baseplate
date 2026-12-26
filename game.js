@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=8';
-import { makeCrowd } from './crowd.js?v=8';
-import { makeHands } from './hands.js?v=8';
-import { makeHealth } from './health.js?v=8';
-import { makeMe } from './me.js?v=8';
-import { keepOffTable, makeWeapons } from './weapons.js?v=8';
-import { SUN, makeWorld } from './world.js?v=8';
+import { makeBlood } from './blood.js?v=9';
+import { makeCrowd } from './crowd.js?v=9';
+import { makeHands } from './hands.js?v=9';
+import { makeHealth } from './health.js?v=9';
+import { makeMe } from './me.js?v=9';
+import { keepOffTable, makeWeapons } from './weapons.js?v=9';
+import { SUN, makeWorld } from './world.js?v=9';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick

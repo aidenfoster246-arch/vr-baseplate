@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=8';
+import { makeCoat } from './blood.js?v=9';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it

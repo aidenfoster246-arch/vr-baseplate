@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeEnemy } from './enemy.js?v=8';
-import { PEOPLE } from './people.js?v=8';
+import { makeEnemy } from './enemy.js?v=9';
+import { PEOPLE } from './people.js?v=9';
 
 // The endless line of enemies: when one dies, another one comes. Everything is in metres and seconds.
 const NEXT_AFTER = 2.6;       // how long after a kill the next one comes

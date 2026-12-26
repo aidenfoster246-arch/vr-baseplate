@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=8';
-import { Body } from './body.js?v=8';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=8';
-import { makePersonLookReal } from './looks.js?v=8';
-import { Piece } from './piece.js?v=8';
-import { flightHits, reachTo } from './reach.js?v=8';
-import { Soak } from './soak.js?v=8';
-import { TABLE, aroundTable, keepOffTable } from './weapons.js?v=8';
+import { makeWounds } from './blood.js?v=9';
+import { Body } from './body.js?v=9';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=9';
+import { makePersonLookReal } from './looks.js?v=9';
+import { Piece } from './piece.js?v=9';
+import { flightHits, reachTo } from './reach.js?v=9';
+import { Soak } from './soak.js?v=9';
+import { TABLE, aroundTable, keepOffTable } from './weapons.js?v=9';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -1030,10 +1030,10 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood, floorSiz
           one.last += inwards * seconds * 0.92;                                                    // it goes in easily
           one.carry *= Math.exp(-seconds * 8);
         } else {
-          one.carry += THREE.MathUtils.clamp(-inwards - one.carry, -seconds * 20, seconds * 4.5);
+          one.carry = Math.min(one.carry + THREE.MathUtils.clamp(-inwards - one.carry, -seconds * 20, seconds * 2.2), 1);
           one.last -= Math.max(-inwards - one.carry, 0) * seconds;
         }
-        drift.add(change.subVectors(move, drift).clampLength(0, seconds * 10));
+        drift.add(change.subVectors(move, drift).clampLength(0, seconds * 6));
         aside.addScaledVector(move.sub(drift), seconds).multiplyScalar(Math.exp(-seconds * 5));
       }
       one.last = Math.min(one.last, long);
