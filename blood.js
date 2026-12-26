@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import { patch } from './looks.js?v=7';
 
 // Blood: cuts that bleed on the enemy, flying drops, splashes and pools on the floor, and a bloody blade.
 const MAX_WOUNDS = 10;
-const MAX_DROPS = 320;
-const MAX_SPLATS = 420;
+const MAX_STUMPS = 8;            // places where a part came off
+const MAX_DROPS = 360;
+const MAX_SPLATS = 700;
 const GRAVITY = 9.8;
-const DROP_COLOR = new THREE.Color(0.115, 0.0015, 0.0015);
+const DROP_COLOR = new THREE.Color(0.16, 0.0025, 0.002);
 
 const random = (a, b) => a + Math.random() * (b - a);
 const dummy = new THREE.Object3D();
@@ -24,18 +26,25 @@ float bloodNoise(vec3 x) {
 
 /** Adds code to one of three.js's own materials, so blood is painted per pixel on top of its normal look. */
 function paintBlood(material, uniforms, declarations, paint) {
-  material.onBeforeCompile = (shader) => {
+  patch(material, paint, (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBloodPosition;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBloodPosition = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBloodPosition;\nfloat bloodWet = 0.0;\n${NOISE}\n${declarations}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBloodPosition;\nfloat bloodWet = 0.0;\nfloat bloodThick = 0.0;\n${NOISE}\n${declarations}`)
       .replace('#include <map_fragment>', `#include <map_fragment>\n${paint}`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.16, bloodWet);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - bloodWet;');
-  };
-  material.customProgramCacheKey = () => paint;
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.11, bloodWet);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - bloodWet;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+	if (bloodWet > 0.01) { // wet blood lies on top as a thick shiny layer
+		vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+		vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+		float area = dot(sx, r1);
+		vec3 slope = sign(area) * (dFdx(bloodThick) * r1 + dFdy(bloodThick) * r2);
+		normal = normalize(mix(normal, normalize(abs(area) * normal - slope * 0.0045), bloodWet));
+	}`);
+  });
 }
 
 /** The cuts on one body. Cuts are remembered in the body's rest pose, so they move with the skin and clothes. */
@@ -46,6 +55,9 @@ export function makeWounds() {
     woundOut: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector3(0, 0, 1)) },
     woundBlunt: { value: new Array(MAX_WOUNDS).fill(0) }, // 1: from a punch, so it bruises and hardly bleeds
     woundCount: { value: 0 },
+    stumpAt: { value: Array.from({ length: MAX_STUMPS }, () => new THREE.Vector4(0, -9, 0, 0.1)) },  // w: how thick it is there
+    stumpWay: { value: Array.from({ length: MAX_STUMPS }, () => new THREE.Vector4(0, 1, 0, 0)) },     // w: seconds it has bled
+    stumpCount: { value: 0 },
   };
   const wounds = [];
   let next = 0;
@@ -55,13 +67,16 @@ uniform vec4 woundStart[${MAX_WOUNDS}];
 uniform vec4 woundEnd[${MAX_WOUNDS}];
 uniform vec3 woundOut[${MAX_WOUNDS}];
 uniform float woundBlunt[${MAX_WOUNDS}];
-uniform int woundCount;`;
+uniform int woundCount;
+uniform vec4 stumpAt[${MAX_STUMPS}];
+uniform vec4 stumpWay[${MAX_STUMPS}];
+uniform int stumpCount;`;
 
   const paint = /* glsl */`
 {
   vec3 p = vBloodPosition;
   float soaked = 0.0, open = 0.0, bruised = 0.0;
-  if (woundCount > 0) {
+  if (woundCount + stumpCount > 0) {
     float coarse = bloodNoise(p * 34.0), fine = bloodNoise(p * 150.0);
     float streaks = bloodNoise(vec3(p.x * 62.0, p.y * 3.0, p.z * 62.0));
     for (int i = 0; i < ${MAX_WOUNDS}; i++) {
@@ -90,11 +105,20 @@ uniform int woundCount;`;
       float run = flow * (0.05 + 0.75 * streaks * streaks) * mix(1.0, wide * 26.0, blunt);
       soaked = max(soaked, step(0.0, below) * smoothstep(0.50, 0.60, streaks) * (1.0 - smoothstep(run * 0.85, run, below)) * (1.0 - smoothstep(0.016, 0.034, aside + around * 0.05)));
     }
+    for (int i = 0; i < ${MAX_STUMPS}; i++) { // everything around a lost part is soaked, and it runs further with time
+      if (i >= stumpCount) break;
+      vec3 d = p - stumpAt[i].xyz;
+      float along = abs(dot(d, stumpWay[i].xyz)), thick = stumpAt[i].w, age = stumpWay[i].w;
+      if (along > 0.45 || length(d - dot(d, stumpWay[i].xyz) * stumpWay[i].xyz) > thick * 1.35 + 0.004) continue;
+      float reach = thick * (0.55 + 1.1 * (1.0 - exp(-age * 0.5))) + min(0.02 + 0.22 * (1.0 - exp(-age * 0.12)), thick * 4.0) * smoothstep(0.35, 0.75, streaks);
+      soaked = max(soaked, 1.0 - smoothstep(reach * 0.75, reach, along + (coarse - 0.5) * thick * 0.9 + (fine - 0.5) * 0.012));
+    }
     diffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.34, 0.40), bruised * 0.85);
     vec3 wet = mix(vec3(0.19, 0.0035, 0.0035), vec3(0.052, 0.0006, 0.001), clamp(soaked * 0.75 + fine * 0.35, 0.0, 1.0));
     diffuseColor.rgb = mix(diffuseColor.rgb, wet, soaked * 0.96);
     diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.010, 0.0, 0.0), vec3(0.20, 0.010, 0.009), smoothstep(0.42, 0.85, fine)), open);
     bloodWet = max(soaked * 0.9, open);
+    bloodThick = soaked * (0.55 + 0.45 * coarse) - open * 0.9 + fine * 0.10 * soaked;
   }
 }`;
 
@@ -113,13 +137,22 @@ uniform int woundCount;`;
       uniforms.woundCount.value = Math.min(next, MAX_WOUNDS);
       wounds[i] = { bone, local: start.clone().lerp(end, 0.5).applyMatrix4(inverse), outward: outward.clone().transformDirection(inverse), strength, age: 0, wait: 0 };
     },
+    /** Remembers where a part came off: `at` and `way` in the rest pose, and how thick it is there. */
+    addStump(at, way, thick) {
+      const i = Math.min(uniforms.stumpCount.value, MAX_STUMPS - 1);
+      uniforms.stumpAt.value[i].set(at.x, at.y, at.z, thick);
+      uniforms.stumpWay.value[i].set(way.x, way.y, way.z, 0);
+      uniforms.stumpCount.value = i + 1;
+    },
     clear() {
+      uniforms.stumpCount.value = 0;
       next = 0;
       wounds.length = 0;
       uniforms.woundCount.value = 0;
     },
     /** Keeps cuts bleeding and dripping. */
     update(seconds, blood) {
+      for (let i = 0; i < uniforms.stumpCount.value; i++) uniforms.stumpWay.value[i].w += seconds;
       wounds.forEach((wound, i) => {
         wound.age += seconds;
         uniforms.woundStart.value[i].w = wound.age;
@@ -152,6 +185,7 @@ export function makeCoat(along) {
   float n = bloodNoise(vec3(p.x * 90.0, p.y * 24.0, p.z * 90.0)) * 0.6 + bloodNoise(p * 60.0) * 0.4;
   float cover = bloodCoat * smoothstep(0.02, 0.4, along);
   bloodWet = smoothstep(1.0 - cover, 1.0 - cover + 0.10, n + 0.06) * step(0.001, bloodCoat);
+  bloodThick = bloodWet * (0.5 + n);
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.16, 0.002, 0.002), vec3(0.05, 0.0005, 0.001), n), bloodWet * 0.97);
 }`;
   return {
@@ -202,7 +236,17 @@ function drawSplats() {
       }
     }
   }
-  return new THREE.CanvasTexture(canvas);
+  // soften it, so the edge can be drawn smooth and round like the rim of a real drop
+  const soft = document.createElement('canvas');
+  soft.width = soft.height = size;
+  const again = soft.getContext('2d');
+  again.fillRect(0, 0, size, size);
+  again.filter = 'blur(2.6px)';
+  again.drawImage(canvas, 0, 0);
+  again.filter = 'none';
+  const picture = new THREE.CanvasTexture(soft);
+  picture.anisotropy = 4;
+  return picture;
 }
 
 let mistPicture = null;
@@ -226,8 +270,8 @@ function drawMist() {
 }
 
 /** Flying drops, and what they leave on the floor. */
-export function makeBlood(scene, floorSize, reflections) {
-  const wetLook = { color: DROP_COLOR, roughness: 0.14, metalness: 0, envMap: reflections };
+export function makeBlood(scene, floorSize) {
+  const wetLook = { color: DROP_COLOR, roughness: 0.12, metalness: 0 };
   const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial(wetLook), MAX_DROPS);
   drops.frustumCulled = false;
   scene.add(drops);
@@ -235,12 +279,27 @@ export function makeBlood(scene, floorSize, reflections) {
   const quad = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const shape = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPLATS * 2), 2);
   quad.setAttribute('splatShape', shape);
-  const splatLook = new THREE.MeshStandardMaterial({ ...wetLook, color: new THREE.Color(0.040, 0.0004, 0.0004), roughness: 0.22, envMapIntensity: 0.45, alphaMap: drawSplats(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const splatLook = new THREE.MeshStandardMaterial({ ...wetLook, color: new THREE.Color(0.105, 0.0022, 0.0016), roughness: 0.2, envMapIntensity: 0.3, alphaMap: drawSplats(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   splatLook.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 splatShape;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAlphaMapUv = uv * 0.5 + splatShape;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <alphamap_fragment>', 'diffuseColor.a *= smoothstep(0.35, 0.6, texture2D(alphaMap, vAlphaMapUv).g) * 0.95;');
+    // thin at the rim and thick in the middle: lighter red there, a round shiny edge, and nearly black where it is deep
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${NOISE}`)
+      .replace('#include <alphamap_fragment>', `
+	float layer = texture2D(alphaMap, vAlphaMapUv).g;
+	float lumps = bloodNoise(vec3(vAlphaMapUv * 46.0, 1.0));
+	diffuseColor.a *= smoothstep(0.30, 0.44, layer) * (0.80 + 0.18 * smoothstep(0.4, 0.95, layer));
+	diffuseColor.rgb *= mix(1.25, 0.42, smoothstep(0.45, 1.0, layer) * (0.7 + 0.5 * lumps));`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+	{
+		float bulge = smoothstep(0.25, 0.95, layer) * 0.0016 + lumps * 0.0005;
+		vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+		vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+		float area = dot(sx, r1);
+		normal = normalize(abs(area) * normal - sign(area) * (dFdx(bulge) * r1 + dFdy(bulge) * r2));
+	}`);
   };
   const splats = new THREE.InstancedMesh(quad, splatLook, MAX_SPLATS);
   splats.frustumCulled = false;
@@ -260,7 +319,7 @@ export function makeBlood(scene, floorSize, reflections) {
   function splat(x, z, width, length, angle, kind) {
     const i = nextSplat;
     nextSplat = (nextSplat + 1) % MAX_SPLATS;
-    dummy.position.set(x, 0.002 + (i % 40) * 0.00004, z);
+    dummy.position.set(x, 0.002 + (i % 60) * 0.00003, z);
     dummy.rotation.set(0, angle, 0);
     dummy.scale.set(width, 1, length);
     dummy.updateMatrix();
@@ -335,8 +394,9 @@ export function makeBlood(scene, floorSize, reflections) {
         drops.setMatrixAt(i, nothing);
         if (onFloor && one.at.y > -0.5) {
           const flat = Math.hypot(one.speed.x, one.speed.z);
-          const width = 0.012 + one.size * random(9, 17);
-          splat(one.at.x, one.at.z, width, width * (1 + Math.min(flat * 0.45, 2)), Math.atan2(one.speed.x, one.speed.z), Math.floor(random(0, 3)));
+          const fast = flat + Math.abs(one.speed.y) * 0.35;           // a slow drop leaves a round spot, a fast one a splash
+          const width = 0.008 + one.size * random(5, 11) * (fast > 2.2 ? 1.5 : 1);
+          splat(one.at.x, one.at.z, width, width * (1 + Math.min(flat * 0.5, 2.2)), Math.atan2(one.speed.x, one.speed.z), fast > 2.2 ? Math.floor(random(0, 3)) : 3);
         }
         return;
       }

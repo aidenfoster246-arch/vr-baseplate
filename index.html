@@ -6,10 +6,10 @@
 <title>VR Baseplate</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; overflow: hidden; background: #8fb8dc; color: #14202b; font: 18px/1.5 system-ui, sans-serif; }
+  body { margin: 0; overflow: hidden; background: #7fa6cc; color: #14202b; font: 18px/1.5 system-ui, sans-serif; }
   canvas { position: fixed; inset: 0; display: block; }
   main[hidden] { display: none !important; }
-  main { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
+  main { background: radial-gradient(ellipse at center, #ffffffd9 0%, #ffffff8c 32%, #ffffff00 62%); position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
   h1 { margin: 0; font-size: 44px; line-height: 1.1; }
   p { margin: 0; max-width: 34em; text-wrap: balance; }
   button { min-height: 76px; padding: 0 48px; border: 0; border-radius: 14px; background: #14202b; color: #fff; font: 700 26px system-ui, sans-serif; cursor: pointer; }
@@ -22,9 +22,9 @@
 <main id="menu">
   <h1>VR Baseplate</h1>
   <button id="enter" disabled>Checking for VR…</button>
-  <p id="help">Left stick walks, right stick turns, left trigger runs. Squeeze the grip button to make a fist or pick up a weapon, then hit them before they hit you.</p>
+  <p id="help">Left stick walks, right stick turns, left trigger runs. Squeeze the grip button to grab: any part of a weapon, or any part of an enemy. With nothing near, it makes a fist.</p>
 </main>
 <script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
-<script type="module" src="./game.js?v=6"></script>
+<script type="module" src="./game.js?v=7"></script>
 </body>
 </html>

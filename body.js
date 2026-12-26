@@ -1,0 +1,321 @@
+import * as THREE from 'three';
+import { TABLE } from './weapons.js?v=7';
+
+// Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
+const GRAVITY = 9.8;
+const STEP = 1 / 90;
+const ROUNDS = 7;              // how often the joints are pulled straight in every step
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
+const m1 = new THREE.Matrix4();
+const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion();
+
+/** The joints: name, bone it sits at, how thick he is there, and how heavy it is. */
+const JOINTS = [
+  ['pelvis', 'pelvis', 0.13, 5], ['chest', 'spine_03', 0.15, 5], ['neck', 'neck_01', 0.08, 2], ['top', 'head', 0.10, 2.2],
+  ['shoulder_l', 'upperarm_l', 0.08, 2.5], ['elbow_l', 'lowerarm_l', 0.05, 1.1], ['wrist_l', 'hand_l', 0.035, 0.7], ['fingers_l', 'middle_02_l', 0.022, 0.35],
+  ['shoulder_r', 'upperarm_r', 0.08, 2.5], ['elbow_r', 'lowerarm_r', 0.05, 1.1], ['wrist_r', 'hand_r', 0.035, 0.7], ['fingers_r', 'middle_02_r', 0.022, 0.35],
+  ['hip_l', 'thigh_l', 0.11, 3], ['knee_l', 'calf_l', 0.07, 1.8], ['ankle_l', 'foot_l', 0.05, 1.1], ['toes_l', 'ball_l', 0.03, 0.5],
+  ['hip_r', 'thigh_r', 0.11, 3], ['knee_r', 'calf_r', 0.07, 1.8], ['ankle_r', 'foot_r', 0.05, 1.1], ['toes_r', 'ball_r', 0.03, 0.5],
+];
+/** Bones that follow two joints: bone, from, to, and the bone it hangs on. */
+const LIMBS = [
+  ['upperarm', 'shoulder', 'elbow', 'spine_03'], ['lowerarm', 'elbow', 'wrist', 'upperarm'], ['hand', 'wrist', 'fingers', 'lowerarm'],
+  ['thigh', 'hip', 'knee', 'pelvis'], ['calf', 'knee', 'ankle', 'thigh'], ['foot', 'ankle', 'toes', 'calf'],
+];
+const TORSO = ['pelvis', 'chest', 'neck', 'shoulder_l', 'shoulder_r', 'hip_l', 'hip_r'];
+const HEAD_TOP = 0.19;
+
+export class Body {
+  /** `rest` has the place of every bone in the rest pose, `size` is how tall he is compared to normal. */
+  constructor(bones, rest, size) {
+    this.bones = bones;
+    this.rest = rest;
+    this.size = size;
+    this.points = {};
+    this.list = [];
+    this.links = [];
+    this.holds = [];          // { a, b, t, at, power }: a place on his body that follows a point in the room
+    this.left = 0;
+    this.still = 0;
+    this.turns = Object.fromEntries(ORDER.map((name) => [name, new THREE.Quaternion()]));
+    for (const [name, bone, thick, weight] of JOINTS) {
+      const home = new THREE.Vector3().setFromMatrixPosition(rest[bone]);
+      if (name === 'top') home.y += HEAD_TOP * size;
+      const point = { name, bone, home, at: new THREE.Vector3(), old: new THREE.Vector3(), goal: new THREE.Vector3(), anim: new THREE.Vector3(), thick: thick * size, loose: 1 / weight, on: true, strong: 1 };
+      this.points[name] = point;
+      this.list.push(point);
+    }
+    const P = this.points;
+    const link = (a, b, stiff = 1, least = 1) => this.links.push({ a: P[a], b: P[b], long: P[a].home.distanceTo(P[b].home), stiff, least, on: true });
+    for (let i = 0; i < TORSO.length; i++) for (let j = i + 1; j < TORSO.length; j++) link(TORSO[i], TORSO[j], /hip|pelvis/.test(TORSO[i]) !== /hip|pelvis/.test(TORSO[j]) ? 0.55 : 1);
+    link('neck', 'top');
+    link('chest', 'top', 0.35, 0.86);
+    for (const s of ['l', 'r']) {
+      link('shoulder_' + s, 'top', 0.3, 0.8);
+      for (const [a, b] of [['shoulder', 'elbow'], ['elbow', 'wrist'], ['wrist', 'fingers'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'toes']]) link(`${a}_${s}`, `${b}_${s}`);
+      // these only stop him from folding up too far
+      for (const [a, b, least] of [['shoulder', 'wrist', 0.36], ['hip', 'ankle', 0.38], ['elbow', 'fingers', 0.55], ['knee', 'toes', 0.62]]) {
+        this.links.push({ a: P[`${a}_${s}`], b: P[`${b}_${s}`], long: P[`${a}_${s}`].home.distanceTo(P[`${b}_${s}`].home), stiff: 0.8, least, on: true, only: 'push' });
+      }
+      this.links.push({ a: P['elbow_' + s], b: P.chest, long: 0.21 * size, stiff: 0.6, least: 1, on: true, only: 'push' });
+      this.links.push({ a: P['wrist_' + s], b: P.chest, long: 0.19 * size, stiff: 0.5, least: 1, on: true, only: 'push' });
+    }
+    this.links.push({ a: P.knee_l, b: P.knee_r, long: 0.15 * size, stiff: 0.5, least: 1, on: true, only: 'push' });
+    this.links.push({ a: P.ankle_l, b: P.ankle_r, long: 0.11 * size, stiff: 0.5, least: 1, on: true, only: 'push' });
+    this.animTurn = {};
+  }
+
+  /** Reads where the animation has his joints and bones right now. */
+  readGoals() {
+    for (const p of this.list) {
+      if (!p.on) continue;
+      if (p.end) p.anim.copy(p.end).applyMatrix4(this.bones[p.bone].matrixWorld);
+      else if (p.name === 'top') p.anim.copy(p.home).applyMatrix4(m1.multiplyMatrices(this.bones.head.matrixWorld, this.inverse('head')));
+      else p.anim.setFromMatrixPosition(this.bones[p.bone].matrixWorld);
+      p.goal.copy(p.anim);
+    }
+    for (const name of ORDER) (this.animTurn[name] ??= new THREE.Quaternion()).setFromRotationMatrix(this.bones[name].matrixWorld);
+  }
+
+  inverse(name) {
+    this.inverses ??= {};
+    return (this.inverses[name] ??= this.rest[name].clone().invert());
+  }
+
+  /** Starts the physics from how he stands now. `seconds` ago his joints were at the last goals, so he keeps his speed. */
+  start(seconds, before) {
+    for (const p of this.list) {
+      p.at.copy(p.goal);
+      p.old.copy(p.goal);
+      if (before && seconds > 0) p.old.addScaledVector(v1.subVectors(p.goal, before[p.name] ?? p.goal).clampLength(0, 5 * seconds), -STEP / seconds);
+    }
+    this.left = 0;
+    this.still = 0;
+  }
+
+  /** Gives a joint a push, in metres per second. */
+  push(name, speed) {
+    const p = this.points[name];
+    if (p?.on) p.old.addScaledVector(speed, -STEP);
+    this.still = 0;
+  }
+
+  /**
+   * Moves everything on. `muscle` (0 to 1) is how hard his joints pull towards the animation: 0 is a limp body.
+   */
+  update(seconds, muscle, floor = 0) {
+    this.left = Math.min(this.left + seconds, 0.05);
+    while (this.left >= STEP) {
+      this.left -= STEP;
+      this.step(muscle, floor);
+    }
+  }
+
+  step(muscle, floor) {
+    let moving = 0;
+    for (const p of this.list) {
+      if (!p.on) continue;
+      v1.subVectors(p.at, p.old).multiplyScalar(muscle > 0 ? 0.965 : 0.992).clampLength(0, 0.16);
+      moving = Math.max(moving, v1.lengthSq());
+      p.old.copy(p.at);
+      p.at.add(v1);
+      p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(muscle * 1.4, 1));
+      const pull = muscle * p.strong;
+      if (pull > 0) p.at.lerp(p.goal, pull * pull * 0.42);
+    }
+    for (let round = 0; round < ROUNDS; round++) {
+      for (const link of this.links) if (link.on) this.solve(link);
+      for (const hold of this.holds) this.pullHold(hold);
+      this.bendRight();
+      for (const p of this.list) if (p.on) this.collide(p, floor);
+    }
+    this.still = moving < 0.0000012 ? this.still + STEP : 0;
+  }
+
+  solve(link) {
+    const { a, b } = link;
+    v1.subVectors(b.at, a.at);
+    const now = v1.length() || 0.0001;
+    let want = link.long;
+    if (link.only === 'push') {
+      want = link.long * link.least;
+      if (now >= want) return;
+    } else if (link.least < 1) {
+      if (now >= link.long * link.least && now <= link.long) return;
+      want = now < link.long ? link.long * link.least : link.long;
+    }
+    v1.multiplyScalar((now - want) / now * link.stiff / (a.loose + b.loose));
+    a.at.addScaledVector(v1, a.loose);
+    b.at.addScaledVector(v1, -b.loose);
+  }
+
+  /** How far a held point is from the hand that holds it. */
+  stretch(hold) {
+    return v1.lerpVectors(hold.a.at, hold.b.at, hold.t).distanceTo(hold.at);
+  }
+
+  /** Something holds him at a point between two joints. */
+  pullHold(hold) {
+    const { a, b, t } = hold;
+    v1.lerpVectors(a.at, b.at, t);
+    v2.subVectors(hold.at, v1).multiplyScalar(hold.power ?? 1);
+    const wa = (1 - t) * a.loose, wb = t * b.loose;
+    const sum = (1 - t) * wa + t * wb || 1;
+    a.at.addScaledVector(v2, wa / sum);
+    b.at.addScaledVector(v2, wb / sum);
+  }
+
+  /** Knees and elbows only bend one way. */
+  bendRight() {
+    const P = this.points;
+    this.frontOf(v3);
+    for (const s of ['l', 'r']) {
+      if (P['ankle_' + s].on && P['knee_' + s].on) this.keepSide(P['hip_' + s], P['knee_' + s], P['ankle_' + s], v3, 1);
+      if (P['wrist_' + s].on && P['elbow_' + s].on) this.keepSide(P['shoulder_' + s], P['elbow_' + s], P['wrist_' + s], v3, -1);
+    }
+  }
+
+  /** The way his body faces. */
+  frontOf(target) {
+    const P = this.points;
+    v1.subVectors(P.shoulder_l.at, P.shoulder_r.at);
+    v2.subVectors(P.neck.at, P.pelvis.at);
+    return target.crossVectors(v1, v2).normalize();
+  }
+
+  keepSide(a, b, c, front, side) {
+    v1.lerpVectors(a.at, c.at, 0.5);
+    v2.subVectors(b.at, v1);
+    const out = v2.dot(front) * side;
+    if (out >= -0.004) return;
+    b.at.addScaledVector(front, -out * side * 0.22);
+  }
+
+  collide(p, floor) {
+    const x = p.at.x - TABLE.x, z = p.at.z - TABLE.z;
+    const overX = TABLE.width / 2 + p.thick - Math.abs(x), overZ = TABLE.depth / 2 + p.thick - Math.abs(z);
+    if (overX > 0 && overZ > 0 && p.at.y < TABLE.height + p.thick) {
+      const up = TABLE.height + p.thick - p.at.y;
+      if (up < 0.14 || (up < overX && up < overZ)) this.touch(p, TABLE.height);
+      else if (overX < overZ) p.at.x += Math.sign(x) * overX;
+      else p.at.z += Math.sign(z) * overZ;
+    }
+    if (p.at.y < floor + p.thick) this.touch(p, floor);
+  }
+
+  touch(p, height) {
+    p.at.y = height + p.thick;
+    p.old.y = Math.min(p.old.y, p.at.y + 0.0004); // hardly any bounce
+    p.old.x += (p.at.x - p.old.x) * 0.16;           // it scrapes over the ground
+    p.old.z += (p.at.z - p.old.z) * 0.16;
+  }
+
+  /** Puts the bones where the joints are. `amount` mixes between the animation (0) and the physics (1). */
+  pose(amount) {
+    const P = this.points;
+    const D = this.turns;       // how far each bone has turned away from the animation
+    this.torso(P.hip_l, P.hip_r, P.pelvis, P.chest, D.pelvis);
+    this.torso(P.shoulder_l, P.shoulder_r, P.chest, P.neck, D.spine_03);
+    D.spine_01.slerpQuaternions(D.pelvis, D.spine_03, 0.33);
+    D.spine_02.slerpQuaternions(D.pelvis, D.spine_03, 0.68);
+    if (P.top.on) {
+      this.aim(D.head, D.spine_03, P.neck, P.top);
+      D.neck_01.slerpQuaternions(D.spine_03, D.head, 0.5);
+    } else D.neck_01.copy(D.spine_03);
+    for (const s of ['l', 'r']) {
+      for (const [bone, from, to, parent] of LIMBS) {
+        const a = P[`${from}_${s}`], b = P[`${to}_${s}`];
+        const hangsOn = D[parent.startsWith('spine') || parent === 'pelvis' ? parent : `${parent}_${s}`];
+        if (a.on && b.on) this.aim(D[`${bone}_${s}`], hangsOn, a, b);
+        else D[`${bone}_${s}`].copy(hangsOn);
+      }
+    }
+    // write them into the skeleton, from the hips outwards
+    const pelvis = this.bones.pelvis;
+    m1.copy(pelvis.parent.matrixWorld).invert();
+    pelvis.position.lerp(v1.copy(P.pelvis.at).applyMatrix4(m1), amount);
+    pelvis.updateMatrixWorld(true);
+    for (const name of ORDER) {
+      const bone = this.bones[name];
+      q1.setFromRotationMatrix(bone.parent.matrixWorld).invert();
+      q2.multiplyQuaternions(D[name], this.animTurn[name]);
+      bone.quaternion.slerp(q3.multiplyQuaternions(q1, q2), amount);
+      bone.updateMatrixWorld(true);
+    }
+  }
+
+  /** How far a part of his body with a left and a right side has turned away from the animation. */
+  torso(left, right, low, high, target) {
+    this.frame(left.at, right.at, low.at, high.at, q1);
+    this.frame(left.anim, right.anim, low.anim, high.anim, q2);
+    return target.multiplyQuaternions(q1, q2.invert());
+  }
+
+  frame(left, right, low, high, target) {
+    v1.subVectors(left, right).normalize();
+    v2.subVectors(high, low);
+    v3.crossVectors(v1, v2).normalize();
+    v2.crossVectors(v3, v1);
+    return target.setFromRotationMatrix(m1.makeBasis(v1, v2, v3));
+  }
+
+  /** Turns a bone along with the one it hangs on, and then so it points from joint `a` to `b`. */
+  aim(target, hangsOn, a, b) {
+    v1.subVectors(b.anim, a.anim).normalize().applyQuaternion(hangsOn);
+    v2.subVectors(b.at, a.at).normalize();
+    return target.setFromUnitVectors(v1, v2).multiply(hangsOn);
+  }
+
+  /**
+   * Takes off everything past a cut. `bone` is the bone that is cut and `home` where the cut is in the rest pose,
+   * or null if it came off right at the joint.
+   */
+  lose(boneName, home) {
+    const [, bone, s] = boneName.match(/^(.*?)(?:_([lr]))?$/);
+    const off = (point) => {
+      point.on = false;
+      for (const link of this.links) if (link.a === point || link.b === point) link.on = false;
+      this.holds = this.holds.filter((hold) => hold.a !== point && hold.b !== point);
+    };
+    if (bone === 'head' || bone === 'neck_01') off(this.points.top);
+    const chain = CHAINS.find((one) => one.includes(bone));
+    if (!chain) return;
+    const joints = bone in ARM ? ['shoulder', 'elbow', 'wrist', 'fingers'] : ['hip', 'knee', 'ankle', 'toes'];
+    const i = chain.indexOf(bone);
+    const end = this.points[`${joints[i + 1]}_${s}`];
+    for (let k = i + (home ? 2 : 1); k < joints.length; k++) off(this.points[`${joints[k]}_${s}`]);
+    if (home && end.on) {
+      const from = this.points[`${joints[i]}_${s}`];
+      end.bone = boneName;
+      end.home = home.clone();
+      end.end = home.clone().applyMatrix4(this.inverse(boneName));
+      end.thick = Math.min(end.thick, 0.05);
+      const way = end.at.clone().sub(from.at).setLength(from.home.distanceTo(home));
+      const moving = end.at.clone().sub(end.old);
+      end.at.copy(from.at).add(way);
+      end.old.copy(end.at).sub(moving);
+      for (const link of this.links) {
+        if (link.a !== end && link.b !== end) continue;
+        if (link.only) link.on = false;
+        else link.long = link.a.home.distanceTo(link.b.home);
+      }
+    }
+    this.still = 0;
+  }
+
+  /** The two joints a bone runs between, or null. */
+  ends(boneName) {
+    const [, bone, s] = boneName.match(/^(.*?)(?:_([lr]))?$/);
+    if (/^(index|middle|ring|pinky|thumb)/.test(bone)) return [this.points['wrist_' + s], this.points['fingers_' + s]];
+    const limb = LIMBS.find((one) => one[0] === bone);
+    if (limb) return [this.points[`${limb[1]}_${s}`], this.points[`${limb[2]}_${s}`]];
+    if (bone === 'head' || bone === 'neck_01' || bone === 'neck') return [this.points.neck, this.points.top];
+    if (/clavicle/.test(bone)) return [this.points.chest, this.points['shoulder_' + s]];
+    return /pelvis|spine_01/.test(boneName) ? [this.points.pelvis, this.points.chest] : [this.points.chest, this.points.neck];
+  }
+}
+
+const ARM = { upperarm: 1, lowerarm: 1, hand: 1 };
+const CHAINS = [['upperarm', 'lowerarm', 'hand'], ['thigh', 'calf', 'foot']];
+const ORDER = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head',
+  ...['l', 'r'].flatMap((s) => ['upperarm', 'lowerarm', 'hand', 'thigh', 'calf', 'foot'].map((bone) => `${bone}_${s}`))];

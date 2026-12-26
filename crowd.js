@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeEnemy } from './enemy.js?v=6';
-import { PEOPLE } from './people.js?v=6';
+import { makeEnemy } from './enemy.js?v=7';
+import { PEOPLE } from './people.js?v=7';
 
 // The endless line of enemies: when one dies, another one comes. Everything is in metres and seconds.
 const NEXT_AFTER = 2.6;       // how long after a kill the next one comes
@@ -26,6 +26,8 @@ function* endless() {
 export function makeCrowd({ scene, renderer, blood, floorSize, hitPlayer }) {
   const loader = new GLTFLoader();
   const order = endless();
+  let gore = null;            // raw flesh and bones, for where a part comes off
+  loader.loadAsync('./models/gore.glb').then(({ scene: models }) => { gore = models; });
   const bodies = [];          // the ones that are lying on the floor
   const pictures = [];        // pictures that still have to go to the graphics chip, one per frame so nothing stutters
   let enemy = null;
@@ -51,8 +53,8 @@ export function makeCrowd({ scene, renderer, blood, floorSize, hitPlayer }) {
 
   /** Brings in the one that is ready. Returns false if he is still loading. */
   function bringNext(playerAt, angle, distance) {
-    if (!next?.gltf) return false;
-    enemy = makeEnemy({ ...next, scene, blood, floorSize, hitPlayer });
+    if (!next?.gltf || !gore) return false;
+    enemy = makeEnemy({ ...next, gore, scene, blood, floorSize, hitPlayer });
     enemy.appear(playerAt, angle, distance);
     prepare();
     return true;
@@ -67,6 +69,16 @@ export function makeCrowd({ scene, renderer, blood, floorSize, hitPlayer }) {
     get enemy() { return enemy; },
     get bodies() { return bodies; },
     get kills() { return kills; },
+    get gore() { return gore; },
+    /** The spot on an enemy, a body or a loose body part that is nearest to a point, or null. */
+    near(at, reach) {
+      let best = null;
+      for (const one of [enemy, ...bodies]) {
+        const spot = one?.near(at, reach);
+        if (spot && (!best || spot.gap < best.gap)) best = spot;
+      }
+      return best;
+    },
     /** Puts the enemy somewhere, now or as soon as he is loaded. */
     stand(playerAt, angle, distance, wait = 0) {
       if (enemy) {
@@ -101,7 +113,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, hitPlayer }) {
       for (const body of [...bodies]) {
         if (body !== enemy) body.update(seconds, headAt, false);
         if (body.deadFor > BODY_STAYS) body.sink();
-        if (body.gone) {
+        if (body.sunk) {
           body.remove();
           bodies.splice(bodies.indexOf(body), 1);
         }
