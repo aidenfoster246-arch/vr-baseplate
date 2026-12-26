@@ -1,0 +1,152 @@
+import * as THREE from 'three';
+import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
+
+// Everything is in metres.
+const SWORD_LENGTH = 1.05;
+const REACH = 0.25;                                   // how close your hand must be
+const START = new THREE.Vector3(0.3, 0, -1.4);        // stuck in the floor, a step in front of you
+const STUCK_DEPTH = 0.12;                             // how deep the tip is in the floor
+const GRAVITY = 9.8;
+const LYING_HEIGHT = 0.045;                           // how high the handle sits when it lies on the floor
+
+// These match the model, which is 7 units tall with the handle at the bottom.
+const MODEL_LENGTH = 7;
+const HANDLE = 1.15;                                  // middle of the handle
+const scale = SWORD_LENGTH / MODEL_LENGTH;
+const POMMEL_END = -HANDLE * scale;                   // ends of the sword, measured from the handle
+const TIP_END = (MODEL_LENGTH - HANDLE) * scale;
+
+// A held sword points out past your thumb, with its edge facing forward.
+const IN_HAND = new THREE.Quaternion()
+  .setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2)
+  .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
+
+/** Adds the sword to the scene. Its origin is the middle of the handle and the blade points along +Y. */
+export function makeSword(scene, floorSize) {
+  const sword = new THREE.Group();
+  scene.add(sword);
+  new GLTFLoader().load('./models/sword.glb', ({ scene: model }) => {
+    model.scale.setScalar(scale);
+    model.position.y = -HANDLE * scale;
+    sword.add(model);
+  });
+
+  let holder = null;    // the hand holding it
+  let falling = false;
+  const speed = new THREE.Vector3();
+  const spin = new THREE.Vector3();
+
+  const lastPosition = new THREE.Vector3();
+  const lastTurn = new THREE.Quaternion();
+  const position = new THREE.Vector3();
+  const turn = new THREE.Quaternion();
+  const change = new THREE.Quaternion();
+  const blade = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const basis = new THREE.Matrix4();
+  const line = new THREE.Line3();
+
+  function putBack() {
+    falling = false;
+    sword.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI); // tip down
+    sword.position.copy(START).setY(TIP_END - STUCK_DEPTH);
+  }
+  putBack();
+
+  function isNear(hand) {
+    line.start.set(0, POMMEL_END, 0);
+    line.end.set(0, TIP_END, 0);
+    sword.updateWorldMatrix(true, false);
+    line.applyMatrix4(sword.matrixWorld);
+    hand.getWorldPosition(position);
+    return line.closestPointToPoint(position, true, side).distanceTo(position) < REACH;
+  }
+
+  /** Picks the sword up, or takes it out of the other hand. Returns whether it worked. */
+  function grab(hand) {
+    if (holder === hand || !isNear(hand)) return false;
+    holder = hand;
+    falling = false;
+    hand.add(sword);
+    sword.position.set(0, 0, 0);
+    sword.quaternion.copy(IN_HAND);
+    speed.set(0, 0, 0);
+    spin.set(0, 0, 0);
+    sword.getWorldPosition(lastPosition);
+    sword.getWorldQuaternion(lastTurn);
+    return true;
+  }
+
+  /** Drops the sword. With a hand, only if that hand is the one holding it. */
+  function letGo(hand = holder) {
+    if (!holder || hand !== holder) return;
+    scene.attach(sword);
+    holder = null;
+    falling = true;
+  }
+
+  /** Remembers how the hand moves, so letting go mid-swing throws the sword. */
+  function followHand(seconds) {
+    sword.getWorldPosition(position);
+    sword.getWorldQuaternion(turn);
+    const blend = Math.min(seconds * 20, 1);
+    speed.lerp(side.subVectors(position, lastPosition).divideScalar(seconds), blend);
+
+    change.copy(turn).multiply(lastTurn.invert());
+    if (change.w < 0) change.set(-change.x, -change.y, -change.z, -change.w);
+    spin.lerp(side.set(change.x, change.y, change.z).multiplyScalar(2 / seconds), blend);
+
+    lastPosition.copy(position);
+    lastTurn.copy(turn);
+  }
+
+  function fall(seconds) {
+    speed.y -= GRAVITY * seconds;
+    sword.position.addScaledVector(speed, seconds);
+    const angle = spin.length() * seconds;
+    if (angle > 0) sword.quaternion.premultiply(change.setFromAxisAngle(up.copy(spin).normalize(), angle)).normalize();
+
+    const edge = floorSize / 2;
+    const overFloor = Math.abs(sword.position.x) < edge && Math.abs(sword.position.z) < edge;
+    if (!overFloor || sword.position.y < -1) {
+      if (sword.position.y < -20) putBack(); // it fell off the baseplate
+      return;
+    }
+
+    blade.set(0, 1, 0).applyQuaternion(sword.quaternion);
+    const lowest = sword.position.y + Math.min(blade.y * POMMEL_END, blade.y * TIP_END);
+    if (lowest > LYING_HEIGHT) return;
+
+    // It touched the floor: stop sinking, slow down, and tip over until it lies flat.
+    sword.position.y += LYING_HEIGHT - lowest;
+    speed.y = speed.y < -1.5 ? speed.y * -0.25 : 0;
+    const grip = Math.max(1 - seconds * 6, 0);
+    speed.x *= grip;
+    speed.z *= grip;
+    spin.multiplyScalar(grip);
+
+    const flatSide = side.set(0, 0, 1).applyQuaternion(sword.quaternion);
+    up.set(0, flatSide.y < 0 ? -1 : 1, 0); // lie on whichever flat side is lower
+    blade.y = 0;
+    if (blade.lengthSq() < 0.001) blade.set(1, 0, 0);
+    blade.normalize();
+    side.crossVectors(blade, up);
+    turn.setFromRotationMatrix(basis.makeBasis(side, blade, up));
+    sword.quaternion.slerp(turn, Math.min(seconds * 8, 1));
+
+    if (speed.length() < 0.05 && sword.quaternion.angleTo(turn) < 0.01) {
+      sword.quaternion.copy(turn);
+      sword.position.y = LYING_HEIGHT;
+      falling = false;
+    }
+  }
+
+  function update(seconds) {
+    if (seconds <= 0) return;
+    if (holder) followHand(seconds);
+    else if (falling) fall(seconds);
+  }
+
+  return { object: sword, grab, letGo, update, get holder() { return holder; } };
+}

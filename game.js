@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { makeSword } from './sword.js';
 
 // Change these to tune how the game feels. Everything is in metres.
-const WALK_SPEED = 2.5;       // metres per second at full thumbstick
+const WALK_SPEED = 3.5;       // metres per second at full thumbstick
+const RUN_SPEED = 6;          // the same, while you hold the left trigger
 const HAND_BALL_SIZE = 0.1;   // how wide the ball hands are
 const BASEPLATE_SIZE = 100;   // how wide the baseplate is
 const STICK_DEAD_ZONE = 0.2;  // ignore tiny thumbstick drift
@@ -28,10 +30,18 @@ scene.add(player);
 
 const ballShape = new THREE.SphereGeometry(HAND_BALL_SIZE / 2, 32, 20);
 const ballMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+const sword = makeSword(scene, BASEPLATE_SIZE);
 for (const i of [0, 1]) {
   const hand = renderer.xr.getControllerGrip(i); // follows your controller
   hand.add(new THREE.Mesh(ballShape, ballMaterial));
   player.add(hand);
+
+  // Squeeze the grip button to pick up the sword, let go to drop it.
+  hand.addEventListener('squeezestart', (event) => {
+    if (sword.grab(hand)) event.data?.gamepad?.hapticActuators?.[0]?.pulse?.(0.6, 60);
+  });
+  hand.addEventListener('squeezeend', () => sword.letGo(hand));
+  hand.addEventListener('disconnected', () => sword.letGo(hand));
 }
 
 function makeBaseplate() {
@@ -78,13 +88,13 @@ function makeSky() {
   );
 }
 
-/** The left thumbstick (or trackpad), as right/forward from -1 to 1. */
+/** The left thumbstick (or trackpad), as right/forward from -1 to 1, and whether the left trigger is held. */
 function readStick() {
   for (const source of renderer.xr.getSession()?.inputSources ?? []) {
     const axes = source.gamepad?.axes;
     if (source.handedness !== 'left' || !axes) continue;
     const [x, y] = axes.length >= 4 ? [axes[2], axes[3]] : [axes[0] ?? 0, axes[1] ?? 0];
-    if (Math.hypot(x, y) > STICK_DEAD_ZONE) return { right: x, forward: -y };
+    if (Math.hypot(x, y) > STICK_DEAD_ZONE) return { right: x, forward: -y, run: source.gamepad.buttons[0]?.value > 0.5 };
   }
   return null;
 }
@@ -101,7 +111,7 @@ function walk(seconds) {
   // Walk the way you are looking, staying flat even when you look up or down.
   facing.setFromQuaternion(head.getWorldQuaternion(turn));
   looking.set(stick.right, 0, -stick.forward).applyAxisAngle(THREE.Object3D.DEFAULT_UP, facing.y);
-  const step = looking.multiplyScalar(WALK_SPEED * seconds);
+  const step = looking.multiplyScalar((stick.run ? RUN_SPEED : WALK_SPEED) * seconds);
 
   // Don't walk off the edge of the baseplate.
   const limit = BASEPLATE_SIZE / 2 - EDGE_DISTANCE;
@@ -117,6 +127,7 @@ renderer.setAnimationLoop((time) => {
   const seconds = Math.min((time - last) / 1000, 0.1);
   last = time;
   if (renderer.xr.isPresenting) walk(seconds);
+  sword.update(seconds);
   renderer.render(scene, head);
 });
 
@@ -148,6 +159,7 @@ enter.addEventListener('click', async () => {
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     session.addEventListener('end', () => {
+      sword.letGo();
       menu.hidden = false;
       head.position.set(0, 1.7, 0);
       head.rotation.set(0, 0, 0);
