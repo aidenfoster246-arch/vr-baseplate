@@ -13,11 +13,11 @@ export function makeSound(head) {
   const lastOne = {}, lastTime = {};
   const at = new THREE.Vector3(), ahead = new THREE.Vector3(), turn = new THREE.Quaternion();
   const file = Promise.all([
-    fetch('./sounds/fight.ogg?v=17').then((answer) => answer.arrayBuffer()),
-    fetch('./sounds/fight.json?v=17').then((answer) => answer.json()),
+    fetch('./sounds/fight.ogg?v=18').then((answer) => answer.arrayBuffer()),
+    fetch('./sounds/fight.json?v=18').then((answer) => answer.json()),
   ]).catch((error) => { console.warn('No sound.', error); return null; });
 
-  const air = fetch('./sounds/air.ogg?v=17').then((answer) => answer.arrayBuffer()).catch(() => null);
+  const air = fetch('./sounds/air.ogg?v=18').then((answer) => answer.arrayBuffer()).catch(() => null);
   /** Birds and a bit of wind, all around you, for as long as you play. */
   async function startAir() {
     const got = await air;

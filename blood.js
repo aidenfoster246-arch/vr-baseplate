@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=17';
-import { NOISE } from './soak.js?v=17';
-import { TABLE } from './weapons.js?v=17';
+import { patch } from './looks.js?v=18';
+import { NOISE } from './soak.js?v=18';
+import { TABLE } from './weapons.js?v=18';
 
 // Blood you can see: open wounds, liquid that flies through the air, and what it leaves on everything it hits.
 const MAX_WOUNDS = 10;             // the ones you see around them in the skin,

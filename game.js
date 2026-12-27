@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=17';
-import { makeCrowd } from './crowd.js?v=17';
-import { makeHands } from './hands.js?v=17';
-import { makeHealth } from './health.js?v=17';
-import { dress, makeAvatars } from './avatar.js?v=17';
-import { makeGuns } from './guns.js?v=17';
-import { makeHint } from './hint.js?v=17';
-import { makeMe } from './me.js?v=17';
-import { makeMenu } from './menu.js?v=17';
-import { makeOnline } from './online.js?v=17';
-import { EDGE_TURNED } from './enemy.js?v=17';
-import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=17';
+import { makeBlood } from './blood.js?v=18';
+import { makeCrowd } from './crowd.js?v=18';
+import { makeHands } from './hands.js?v=18';
+import { makeHealth } from './health.js?v=18';
+import { dress, makeAvatars } from './avatar.js?v=18';
+import { makeGuns } from './guns.js?v=18';
+import { makeHint } from './hint.js?v=18';
+import { makeMe } from './me.js?v=18';
+import { makeMenu } from './menu.js?v=18';
+import { makeOnline } from './online.js?v=18';
+import { EDGE_TURNED } from './enemy.js?v=18';
+import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=18';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=17';
-import { drawOnce, sendNext } from './smooth.js?v=17';
-import { makeSound } from './sound.js?v=17';
-import { makeSparks } from './sparks.js?v=17';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=17';
-import { SUN, makeWorld } from './world.js?v=17';
+import { makeRealHands } from './realhands.js?v=18';
+import { drawOnce, sendNext } from './smooth.js?v=18';
+import { makeSound } from './sound.js?v=18';
+import { makeSparks } from './sparks.js?v=18';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=18';
+import { SUN, makeWorld } from './world.js?v=18';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -704,14 +704,20 @@ function turnAround(seconds) {
 }
 
 /** If the headset can't keep up, the shadows get simpler until it can. */
-const steady = { frames: 0, time: 0, level: 0 };
+const SLOW = 'vr-baseplate slow';
+const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* it isn't kept */ } };
+const remembered = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+const steady = { frames: 0, time: 0, level: 0, slow: 0 };
 function stayFast(delta) {
   if (!renderer.xr.isPresenting || delta > 0.25) return;
   steady.frames += 1;
   steady.time += delta;
   if (steady.time < 2.5) return;
   const wanted = 1 / (renderer.xr.getSession()?.frameRate || 72);
-  if (steady.time / steady.frames > wanted * 1.22 && steady.level < 3) world.setDetail(++steady.level);
+  if (steady.time / steady.frames > wanted * 1.22) {
+    if (steady.level < 3) world.setDetail(++steady.level);
+    else if (++steady.slow === 4) remember(SLOW, 'yes');   // ten seconds: next time the picture is a bit less sharp
+  } else steady.slow = 0;
   steady.frames = steady.time = 0;
 }
 
@@ -829,6 +835,7 @@ enter.addEventListener('click', async () => {
       fitWindow();
       checkForVR();
     });
+    renderer.xr.setFramebufferScaleFactor(remembered(SLOW) ? 0.85 : 1);
     await renderer.xr.setSession(session);
     start.hidden = true;
     crowd.clear(); // you pick who comes in the menu

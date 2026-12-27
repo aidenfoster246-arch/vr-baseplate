@@ -1,21 +1,21 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=17';
-import { Body } from './body.js?v=17';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=17';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=17';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=17';
-import { skinTone } from './avatar.js?v=17';
-import { makeGloves } from './guns.js?v=17';
-import { Gashes } from './gashes.js?v=17';
-import { makePersonLookReal } from './looks.js?v=17';
-import { Piece } from './piece.js?v=17';
-import { flightHits, frame, reachTo } from './reach.js?v=17';
-import { Rope, makeTube } from './rope.js?v=17';
-import { Soak } from './soak.js?v=17';
-import { makeLimbs } from './limbs.js?v=17';
-import { Shape } from './shape.js?v=17';
-import { ATTACKS, makeBrain } from './minotaur.js?v=17';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=17';
+import { makeWounds } from './blood.js?v=18';
+import { Body } from './body.js?v=18';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=18';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=18';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=18';
+import { skinTone } from './avatar.js?v=18';
+import { makeGloves } from './guns.js?v=18';
+import { Gashes } from './gashes.js?v=18';
+import { makePersonLookReal } from './looks.js?v=18';
+import { Piece } from './piece.js?v=18';
+import { flightHits, frame, reachTo } from './reach.js?v=18';
+import { Rope, makeTube } from './rope.js?v=18';
+import { Soak } from './soak.js?v=18';
+import { makeLimbs } from './limbs.js?v=18';
+import { Shape } from './shape.js?v=18';
+import { ATTACKS, makeBrain } from './minotaur.js?v=18';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=18';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
