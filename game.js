@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeBlood } from './blood.js?v=18';
+import { Chest } from './chest.js?v=18';
 import { makeCrowd } from './crowd.js?v=18';
 import { makeHands } from './hands.js?v=18';
 import { makeHealth } from './health.js?v=18';
@@ -278,6 +279,7 @@ function hitYou(damage, zone, from, throws = 0, axe = false) {
 
 const health = makeHealth(head, () => {
   me.limbs?.reset(); // you wake up in one piece
+  me.open(null);
   for (const grip of grips) letGo(grip, true);
   if (!online.wokeUp()) crowd.stepBack(head); // when you play together, you wake up somewhere else
 });
@@ -466,12 +468,19 @@ function attack(tryOn) {
   return 0;
 }
 
+/** Something you let go of hits the ground: you hear how heavy it is. */
+function dropped(at, hard, kind) {
+  const heavy = kind.mass > 2.4, wood = /bat|shovel|spear|scythe|pickaxe/i.test(kind.name);
+  sound.play(wood ? 'haft' : heavy ? 'clang' : 'clash', at, (0.25 + 0.55 * hard) * (heavy ? 1.1 : 0.7), heavy ? 0.7 : 1.15);
+  if (heavy) { sound.play('thud', at, 0.4 + 0.6 * hard, 0.8); if (hard > 0.4) sparks.dust(at.x, at.z, 0.25 + 0.08 * Math.min(kind.mass, 8)); shake(Math.min(kind.mass / 20, 0.6) * hard, at); }
+}
 const touched = [], looking_ = new THREE.Vector3();
 let beats = 0, breaths = 0;
 function fight(seconds) {
   head.getWorldPosition(headAt);
 
   for (const weapon of weapons.all) {
+    weapon.landed ??= dropped;
     if (weapon.saw) { // the trigger of a hand that holds it
       weapon.running = !menu.open && weapon.hands.some(({ hand: grip }) => (grip.userData.gamepad?.buttons[0]?.value ?? 0) > 0.4 || grip.userData.isHand);
       for (const { hand: grip } of weapon.hands) if (weapon.throttle > 0.3) buzz(grip, 0.25 + 0.2 * weapon.throttle, 30);
@@ -729,7 +738,7 @@ function warmUp() {
   blood.warmUp();
   sparks.warmUp();
   const bone = crowd.gore.getObjectByName('Vertebra');
-  drawOnce(renderer, head, scene, [crowd.gore.clone(), new THREE.InstancedMesh(bone.geometry, bone.material, 1)]);
+  drawOnce(renderer, head, scene, [crowd.gore.clone(), new THREE.InstancedMesh(bone.geometry, bone.material, 1), Chest.sample()]);
   renderer.compile(scene, head);
   crowd.rehearse();
 }
@@ -822,6 +831,7 @@ enter.addEventListener('click', async () => {
       weapons.choose(null);
       health.reset();
       me.limbs?.reset();
+      me.open(null);
       me.glove(false);
       player.position.set(0, 0, 0);
       pace.set(0, 0, 0);

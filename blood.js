@@ -69,6 +69,7 @@ vec3 bloodView() {
 /** The open wounds on one body. They are remembered in its rest pose, so they move with the skin and clothes. */
 export function makeWounds() {
   const uniforms = {
+    opening: { value: new THREE.Vector4(0, 0, 0, 0) },   // a hole in his chest: where, and how wide (see chest.js)
     woundStart: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector4()) }, // w: seconds it has bled
     woundEnd: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector4()) },   // w: how wide it is
     woundOut: { value: Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector4(0, 0, 1, 0)) }, // w: how deep it is
@@ -85,6 +86,7 @@ export function makeWounds() {
   let next = 0;
 
   const declarations = /* glsl */`
+uniform vec4 opening;
 uniform vec4 woundStart[${MAX_WOUNDS}];
 uniform vec4 woundEnd[${MAX_WOUNDS}];
 uniform vec4 woundOut[${MAX_WOUNDS}];
@@ -181,8 +183,19 @@ uniform float neckAt;`;
   return {
     wounds,
     /** Lets a material show this blood. `picture` is where drops and stains are painted, if it has one. */
+    /** His chest is open at a place in the rest pose, `wide` metres to each side. 0 closes it. */
+    open(at, wide) { uniforms.opening.value.set(at?.x ?? 0, at?.y ?? 0, at?.z ?? 0, wide); },
+    get opening() { return uniforms.opening.value; },
     paintOn(material, picture = null, cloth = false) {
-      const code = picture ? `${cloth ? '' : `
+      const code = picture ? `
+float torn = 9.0;
+if (opening.w > 0.0) { // a hole with ragged edges
+  vec3 o = vBloodPosition - opening.xyz;
+  if (abs(o.z) < 0.085) {
+    torn = length(o.xy * vec2(1.0, 0.86)) / opening.w + (bloodNoise(vBloodPosition * 52.0) - 0.5) * 0.62 + (bloodNoise(vBloodPosition * 210.0) - 0.5) * 0.20;
+    if (torn < ${cloth ? '1.14' : '1.0'}) discard;
+  }
+}${cloth ? '' : `
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.45, 0.40, 0.15))) * vec3(1.02, 0.99, 0.95) + 0.015, bloodless * 0.62); // without blood he gets pale`}
 ${cloth ? '' : `
 if (choked > 0.01) { // no air: his face turns red, and then blue
@@ -204,6 +217,11 @@ if (stain.r + stain.g > 0.003 || stumpCount > 0) { // clean skin and clothes cos
   ${fromPicture(cloth)}
   ${openWounds(cloth)}
   ${stumpBlood}
+}
+if (torn < 1.7) { // raw flesh around it
+  float raw = 1.0 - smoothstep(${cloth ? '1.18, 1.6' : '1.05, 1.5'}, torn);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.0045, 0.0035) * (0.7 + 0.6 * bloodNoise(vBloodPosition * 120.0)), raw * 0.94);
+  bloodWet = max(bloodWet, raw * 0.8);
 }` : `
 if (woundCount + stumpCount > 0) {
   vec3 p = vBloodPosition;

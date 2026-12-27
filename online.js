@@ -17,7 +17,7 @@ const MOST_THINGS = 14;         // enemies and bodies together
 const REMEMBERS = 90;           // the wounds a newcomer still gets to see on somebody
 const KIND_LIST = Object.keys(KINDS);
 const STATES = ['waiting', 'hunting', 'punching', 'hurt', 'down', 'rising', 'crawling', 'dying', 'dead'];
-const STAYS = /^(wound|sever|halve|chop|breakBone|dent|change|soak_mark|beast)$/; // what somebody who comes later also has to know
+const STAYS = /^(wound|sever|halve|chop|breakBone|dent|change|soak_mark|beast|open)$/; // what somebody who comes later also has to know
 const DECIDES = /^(dying|breakBone|tear|lame)$/;                                    // what only his own headset can decide
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -37,7 +37,7 @@ function unpack(x) {
 // With a ? it can be left out.
 const TAKES = Object.entries({
   spray: 'vvvns?', chunks: 'vvvnn?n?', soak_mark: 'vvvnnn?', soak_stream: 'vvnn', soak_soakFrom: 'ovvvnn', wound: 'novvvnnnnbs?', dent: 'vvnn', bleed: 'ovvvnnn',
-  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', beast: 'sn?n?', '!beast': 'sn?n?', '!limb': 'sn', dying: 'bnno?v?v?',
+  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', open: 'vn', '!sleep': 'n', '!sweep': 'bvnb', beast: 'sn?n?', '!beast': 'sn?n?', '!limb': 'sn', dying: 'bnno?v?v?',
   '!hurt': 'onvnb?n?', '!kicked': 'ovn', '!shove': 'ovn', '!vital': 's', '!breakBone': 'sv?', noise: 'svnn', pound: 'vnn', '!lose': 'n', '!pulledOut': 'n', '!bleedOut': 'bno?v?v?', '!holdOnto': 'ovvon',
 }).reduce((all, [what, types]) => all.set(what, types.match(/.\??/g)), new Map());
 const isId = (x) => Number.isInteger(x) && x > 0 && x < 65536;
@@ -312,6 +312,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       else if (what === '!kicked') { lastHit = { by: from, at: clock }; struck(9 * Math.min(args[2], 1), 'chest', other.eyes, 4 * Math.min(args[2], 1)); }
       else if (what === 'noise') noise(...args);
       else if (what === 'bleed') me.wounded(...args);
+      else if (what === 'open') me.open(args[0].clampLength(0, 1.1), THREE.MathUtils.clamp(args[1], 0.01, 1), crowd.gore);
       else if (what === 'spray') spray(...args);
       else if (what === 'chunks') chunks(...args);
     }

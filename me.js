@@ -3,6 +3,7 @@ import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 import { makeWounds } from './blood.js?v=18';
 import { makePersonLookReal, patch } from './looks.js?v=18';
 import { LONG_ENOUGH, alongArm, bonesOf, copyLook, keepOnly, outfitFor, skinTone } from './avatar.js?v=18';
+import { Chest } from './chest.js?v=18';
 import { makeGloves } from './guns.js?v=18';
 import { makeLimbs } from './limbs.js?v=18';
 import { handFrame } from './realhands.js?v=18';
@@ -175,7 +176,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
     })));
     limbs.setTone(tone);
   }
-  let gloves = null;
+  let gloves = null, inside = null;
   let skeleton = null, limbs = null, firstTone = null, waiting = null;
   const first = {}, parts = [];
 
@@ -502,6 +503,19 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
       if (!ready) { waiting = gltf; return; }
       putOnClothes(gltf ? outfitFor(gltf, { arms: first.Arms, skeleton }) : null);
     },
+    /** Your chest is beaten open. `at` is seen from your upper spine. Without `open` it is whole again. */
+    open(at, open = 0, gore = null) {
+      if (!ready) return;
+      if (!open) { inside?.remove(); inside = null; wounds.open(null, 0); return; }
+      const middle = home.spine_03.clone(), side = Math.sign(at.z) || 1, cloth = shown.find((part) => part.material.name === 'Clothes')?.geometry.attributes.position;
+      let front = side * 0.13, back = -side * 0.10;                       // where your real shirt is there
+      for (let i = 0; cloth && i < cloth.count; i++) if (Math.abs(cloth.getX(i) - middle.x - at.x) < 0.035 && Math.abs(cloth.getY(i) - middle.y - at.y) < 0.035) { const z = cloth.getZ(i) - middle.z; if (z * side > front * side) front = z; if (z * side < back * side) back = z; }
+      const place_ = new THREE.Vector3(middle.x + at.x, middle.y + at.y, middle.z + front);
+      inside ??= new Chest({ gore, bone: bones.spine_03, inverse: restInverse.spine_03, side, middle: place_.clone().setX(middle.x).setZ(middle.z + (front + back) / 2), half: new THREE.Vector3(0.12, 0.135, Math.max(Math.abs(front - back) / 2 - 0.012, 0.05)) });
+      inside.set(open);
+      wounds.open(place_, 0.018 + 0.066 * open);
+    },
+    get opened() { return inside?.open ?? 0; },
     /** Boxing gloves on both hands, or off again. */
     glove(yes) { if (ready) (gloves ??= makeGloves({ bones, rest, restInverse })).wear(yes); },
     get gloved() { return !!gloves?.on; },
@@ -543,6 +557,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
       root.updateMatrixWorld(true);
       soak.update(seconds);
       limbs.update(seconds);
+      inside?.update(seconds, 1);
       started = true;
     },
     /** Where a controller is inside one of your hands, seen from the frame of that hand (see `handFrame`). */

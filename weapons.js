@@ -360,6 +360,10 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     }
     scene.attach(thing);
     restartPaths();
+    // you can't throw a sledgehammer as fast as a dagger
+    const most = 15 / (1 + 0.16 * kind.mass);
+    speed.clampLength(0, most);
+    spin.clampLength(0, 26 / (1 + 0.22 * kind.mass));
     falling = true;
   }
 
@@ -419,7 +423,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
   function carry(seconds, first, second) {
     const { hand } = first;
     const load = kind.mass * (Math.abs(kind.middle - kind.handle - first.at) + 0.10) / (second ? 2.6 : 1);
-    const slow = 0.009 + 0.030 * load ** 0.62;                 // seconds it is behind your hand
+    const slow = 0.008 + 0.022 * load ** 0.62;                 // seconds it is behind your hand
     // everything is seen from the room you stand in, so walking and turning don't swing it
     goal.copy(hand.quaternion).multiply(wantedTurn);
     handAt.copy(hand.position);
@@ -435,7 +439,8 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
       weighs.turning.set(0, 0, 0);
     }
     const steps = Math.min(Math.ceil(seconds / (slow * 0.3)), 24), step = seconds / steps;
-    const pull = 1 / (slow * slow), brake = 1.7 / slow;
+    // a heavy thing is hard to start and hard to stop, but the air doesn't hold it back: it swings on
+    const pull = 1 / (slow * slow), brake = THREE.MathUtils.lerp(1.7, 1.12, Math.min(load / 4, 1)) / slow, drop = GRAVITY * 0.9 * Math.min(load / 2.5, 1.6);
     const quick = slow * 0.38, pullAt = 1 / (quick * quick), brakeAt = 1.9 / quick;
     for (let i = 0; i < steps; i++) {
       change.copy(goal).multiply(turn.copy(weighs.turn).invert());
@@ -443,6 +448,11 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
       const angle = 2 * Math.acos(Math.min(change.w, 1)), sine = Math.sqrt(Math.max(1 - change.w * change.w, 1e-9));
       gap.set(change.x, change.y, change.z).multiplyScalar(angle / sine);
       weighs.turning.multiplyScalar(1 / (1 + brake * step)).addScaledVector(gap, pull * step / (1 + brake * step));
+      if (load > 0.8) { // on its way down its own weight helps
+        long.set(0, 1, 0).applyQuaternion(weighs.turn);
+        gap.crossVectors(long, DOWN);
+        if (gap.dot(weighs.turning) > 0) weighs.turning.addScaledVector(gap, drop * step);
+      }
       const by = weighs.turning.length() * step;
       if (by > 1e-7) weighs.turn.premultiply(change.setFromAxisAngle(side.copy(weighs.turning).normalize(), by)).normalize();
       gap.subVectors(handAt, weighs.at);
@@ -564,7 +574,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
   }
 
   function fall(seconds) {
-    speed.y -= GRAVITY * seconds;
+    speed.y -= GRAVITY * (1 + 0.05 * Math.min(kind.mass, 8)) * seconds;           // heavy things look like they float when they fall at normal speed
     thing.position.addScaledVector(speed, seconds);
     const angle = spin.length() * seconds;
     if (angle > 0) thing.quaternion.premultiply(change.setFromAxisAngle(up.copy(spin).normalize(), angle)).normalize();
@@ -583,10 +593,11 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     const lowest = thing.position.y + Math.min(long.y * low, long.y * high);
     if (lowest > floor) return;
 
-    // It touched something: stop sinking, slow down, and tip over until it lies flat.
+    // It touched something: stop sinking, slow down, and tip over until it lies flat. The heavier it is, the less it bounces and slides.
+    if (speed.y < -1.2) weapon.landed?.(thing.position, Math.min(-speed.y / 6, 1), kind);
     thing.position.y += floor - lowest;
-    speed.y = speed.y < -1.5 ? speed.y * -0.25 : 0;
-    const drag = Math.max(1 - seconds * 6, 0);
+    speed.y = speed.y < -1.5 ? speed.y * -0.25 / (1 + kind.mass * 0.6) : 0;
+    const drag = Math.max(1 - seconds * (6 + 2 * kind.mass), 0);
     speed.x *= drag;
     speed.z *= drag;
     spin.multiplyScalar(drag);
@@ -598,7 +609,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     long.normalize();
     side.crossVectors(long, up);
     turn.setFromRotationMatrix(basis.makeBasis(side, long, up));
-    thing.quaternion.slerp(turn, Math.min(seconds * 8, 1));
+    thing.quaternion.slerp(turn, Math.min(seconds * (8 + 1.6 * kind.mass), 1));
 
     if (speed.length() < 0.05 && thing.quaternion.angleTo(turn) < 0.01) {
       thing.quaternion.copy(turn);
@@ -632,6 +643,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     passing: 0,       // seconds it still goes on through what it just cut
     leans: 0,         // more than 0: it lies against something
     swing: new THREE.Vector3(),
+    landed: null,     // called when it hits the ground: landed(place, how hard, kind)
     pushes: new THREE.Vector3(), // how far your hand is ahead of it, because something is in its way
     knocks: 0,        // more than 0: its handle just hit somebody
     bounced: 0,       // more than 0: it just bounced off something, so it doesn't cut
