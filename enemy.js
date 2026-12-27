@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=22';
-import { Body } from './body.js?v=22';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=22';
-import { Chest } from './chest.js?v=22';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=22';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=22';
-import { skinTone } from './avatar.js?v=22';
-import { makeGloves } from './guns.js?v=22';
-import { Gashes, shareWounds } from './gashes.js?v=22';
-import { makePersonLookReal } from './looks.js?v=22';
-import { Piece } from './piece.js?v=22';
-import { flightHits, frame, reachTo } from './reach.js?v=22';
-import { Rope, makeTube } from './rope.js?v=22';
-import { Soak } from './soak.js?v=22';
-import { makeLimbs } from './limbs.js?v=22';
-import { Shape } from './shape.js?v=22';
-import { ATTACKS, makeBrain } from './minotaur.js?v=22';
-import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=22';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=22';
+import { makeWounds } from './blood.js?v=23';
+import { Body } from './body.js?v=23';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=23';
+import { Chest } from './chest.js?v=23';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=23';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=23';
+import { skinTone } from './avatar.js?v=23';
+import { makeGloves } from './guns.js?v=23';
+import { Gashes, shareWounds } from './gashes.js?v=23';
+import { makePersonLookReal } from './looks.js?v=23';
+import { Piece } from './piece.js?v=23';
+import { flightHits, frame, reachTo } from './reach.js?v=23';
+import { Rope, makeTube } from './rope.js?v=23';
+import { Soak } from './soak.js?v=23';
+import { makeLimbs } from './limbs.js?v=23';
+import { Shape } from './shape.js?v=23';
+import { ATTACKS, makeBrain } from './minotaur.js?v=23';
+import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=23';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=23';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -161,6 +161,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   let aim = 0;
   let pooled = false;
   let sinking = 0;
+  let keptAt = -9;            // when somebody last held him, or a part of him. A body you carry around doesn't sink
   let stays = 0;              // how long he stays down
   let lying = 0;              // how long he has been lying still
   let riseTime = 3;           // how long it takes him to stand up again
@@ -350,7 +351,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   /** A boss doesn't die from one good stab, until he is nearly finished. */
   const mortal = () => !person.boss || health < person.health * 0.28;
   let freeWay = true;
-  const brain = person.boss ? (person.name === 'Bigfoot' ? makeBigfoot : makeBrain)({
+  const brain = person.boss && !player ? (person.name === 'Bigfoot' ? makeBigfoot : makeBrain)({
     person, body, bones, rest, restInverse, actions, play, enter, noise,
     place: (name, target) => place(name, target),
     get yaw() { return yaw; }, set yaw(to) { yaw = to; },
@@ -417,7 +418,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     scared -= seconds;
     const limit = floorSize / 2 - 2;
     let to = null, wanted = 0;
-    if (holds.length) { play('Idle', 0.25, 1.4); return 0; }
+    if (holds.length) { if (!dragWalk()) play('Idle', 0.25, 1.15); return 0; }
     if (scared > 0) { // away from you
       const away = facing + Math.PI, edge = Math.max(Math.abs(body.position.x), Math.abs(body.position.z)) > limit - 3;
       to = edge ? Math.atan2(-body.position.x, -body.position.z) + (distance < 5 ? 1.0 : 0) : away + Math.sin(lived * 0.9) * 0.35;
@@ -525,7 +526,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
         startPunch(combo.shift());
       } else if (wanted === runSpeed) play('Run', 0.25, person.speed * (pace / runSpeed * 0.4 + 0.6));
       else if (wanted !== 0) play('Walk', 0.25, person.speed * (wanted < 0 ? -0.7 : limps ? 0.6 : 1));
-      else play('Idle', 0.2, held ? 1.9 : 1.15);
+      else if (!dragWalk()) play('Idle', 0.2, held ? 1.25 : 1.15);
     }
 
     if (state === 'punching' && grabbed && !brain) { // you have him: he can't hit you
@@ -891,6 +892,21 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     return 0.42 * tired;
   }
 
+  /** You pull him along: he stumbles with you, step by step, instead of sliding. Returns false when he stands still. */
+  const drags = { was: new THREE.Vector3(), way: new THREE.Vector3(), at: -9 };
+  function dragWalk() {
+    const time = lived - drags.at;
+    if (time > 0 && time < 0.2) drags.way.lerp(d.subVectors(body.position, drags.was).setY(0).divideScalar(time).clampLength(0, 4), Math.min(time * 9, 1));
+    else if (time > 0) drags.way.set(0, 0, 0);
+    drags.was.copy(body.position);
+    drags.at = lived;
+    const quick = drags.way.length();
+    if (!holds.length || lifting > 0.6 || quick < 0.22) return false;
+    const ahead = (drags.way.x * Math.sin(yaw) + drags.way.z * Math.cos(yaw)) / quick;
+    play('Walk', 0.18, person.speed * THREE.MathUtils.clamp(quick / walkSpeed, 0.45, 2.1) * (ahead < -0.25 ? -1 : 1));
+    return true;
+  }
+
   function physics(seconds) {
     const limp = state === 'down' || state === 'crawling' || state === 'dead' || state === 'rising' || state === 'dying';
     const wants = holds.length > 0 || reacting > 0 || reeling > 0 || limp || flesh.crooked;
@@ -912,7 +928,10 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     flesh.folded = state === 'dying' || (state === 'down' && clock > 1.2 && !holds.length);
     flesh.inner = false;
     if (stiff > 0 && state === 'dead') { stiff -= seconds; muscle = 0.6; } // his body doesn't know yet
-    else if (state === 'dead') muscle = Math.max(0.34 - clock * 0.5, 0);
+    else if (state === 'dead') {
+      if (clock <= seconds * 1.5) stood = !halved && flesh.points.pelvis.at.y > 0.62 * size; // somebody who lies there already doesn't jump up when he dies
+      muscle = stood ? Math.max(0.34 - clock * 0.5, 0) : 0;
+    }
     else if (state === 'dying') muscle = dyingGoals();
     else if (state === 'down') {
       muscle = knocked > 0 ? 0 : holds.length ? 0.12 : floorGoals();
@@ -946,15 +965,13 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       }
     }
 
-    if (holds.length && state !== 'dead' && state !== 'down' && state !== 'dying' && !still_ && Math.random() < seconds * 2.6) { // he struggles
-      const p = flesh.list[Math.floor(Math.random() * flesh.list.length)];
-      if (p.on) flesh.push(p.name, a.set(random(-1, 1), random(-0.5, 0.8), random(-1, 1)).multiplyScalar(0.9));
-    }
+    if (holds.length && state !== 'dead' && state !== 'down' && state !== 'dying' && !still_) struggle(seconds);
     carry(seconds);
     for (const hold of holds) {
       hold.link.at.copy(hold.at);
       if (hold.link.grip && hold.hand) hold.hand.getWorldQuaternion(hold.link.grip.turn).multiply(hold.link.grip.start);
     }
+    weighHolds();
     flesh.calm = THREE.MathUtils.damp(flesh.calm, holds.some((hold) => !hold.blade) ? 1 : 0, 8, seconds);
     flesh.update(seconds, muscle);
     slams();
@@ -987,22 +1004,62 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
 
   // ---------------------------------------------------------------- picking him up, and breaking his bones
 
-  /** The more you lift him, the less he can do about it, and the lighter he gets. */
+  const SLACK = { finger: 0.62, hand: 0.60, lowerarm: 0.48, upperarm: 0.32, thigh: 0.24, calf: 0.45, foot: 0.58, neck: 0.16 };
+  /** The more you lift him, the less he can do about it. */
   function carry(seconds) {
     let much = 0;
     for (const hold of holds) {
       if (hold.blade) continue;
       const { a: from, b: to, t } = hold.link;
-      a.lerpVectors(from.goal, to.goal, t);
-      much = Math.max(much, (hold.at.y - a.y - 0.03) / 0.09, (hold.at.distanceTo(a) - 0.2) / 0.22);
+      a.lerpVectors(from.anim, to.anim, t);
+      // An arm or a leg can be pulled a long way before all of him has to come along: then he stumbles after you on his own feet
+      const slack = (SLACK[kindOf(hold.bone)] ?? 0.2) * size, arm = /arm|hand|finger/.test(kindOf(hold.bone));
+      if (isUp() && !brain) { // he goes where you pull him, before he falls over
+        d.subVectors(hold.at, a).setY(0);
+        const far = d.length(), over = far - slack * 0.6;
+        if (over > 0) body.position.addScaledVector(d, Math.min(over * 8, 4.2) * seconds / far);
+      }
+      const high = arm ? Math.max(a.y, flesh.points[`shoulder_${hold.bone.at(-1)}`]?.anim.y ?? a.y) + 0.06 * size : /calf|foot/.test(hold.bone) ? Math.max(a.y, flesh.points.pelvis.anim.y - 0.12 * size) : /thigh/.test(hold.bone) ? a.y + 0.22 * size : a.y + 0.03;  // you can lift his foot without lifting him
+      much = Math.max(much, (hold.at.y - high) / 0.10, (a.distanceTo(b.copy(hold.at).setY(Math.min(hold.at.y, high))) - slack) / 0.3);
     }
     choke(seconds);
     const grabbed = holds.some((hold) => !hold.blade);
     lifting = THREE.MathUtils.damp(lifting, THREE.MathUtils.clamp(much, 0, 1), 12, seconds);
-    flesh.light = grabbed ? (isUp() ? THREE.MathUtils.lerp(0.9, 0.75, lifting) : 0.85) : 1;       // a bit lighter in your hand, but he doesn't float
-    if (grabbed && isUp() && lifting > 0.5 && Math.random() < seconds * 2.4) { // he kicks
-      const s = Math.random() < 0.5 ? 'l' : 'r';
-      for (const name of [`knee_${s}`, `ankle_${s}`]) flesh.push(name, a.set(random(-1, 1), random(-0.3, 0.9), random(-1, 1)).multiplyScalar(1.5));
+    if (grabbed && isUp() && !still_ && lifting > 0.5) { // he kicks: one leg forward, the other one back
+      flesh.frontOf(a);
+      for (const [s, way] of [['l', 1], ['r', -1]]) {
+        const beat = Math.sin(lived * 8.5) * way * 15 * seconds * vigor();
+        flesh.push(`knee_${s}`, b.copy(a).multiplyScalar(beat * 0.6));
+        flesh.push(`ankle_${s}`, b.copy(a).multiplyScalar(beat));
+      }
+    }
+  }
+
+  let stood = true;            // he was on his feet when he died
+  const strain_ = { wait: 0.8, time: 9, way: new THREE.Vector3() };
+  /** You have him, and he tries to get away: now and then he throws his whole weight away from you, for a moment. */
+  function struggle(seconds) {
+    strain_.time += seconds;
+    if ((strain_.wait -= seconds) < 0) {
+      const mine = holds.find((hold) => !hold.blade) ?? holds[0], chest_ = flesh.points.chest.at;
+      strain_.way.subVectors(chest_, mine.at).setY(0);
+      if (strain_.way.lengthSq() < 0.01 && you) strain_.way.subVectors(chest_, you.at ?? you).setY(0);
+      strain_.way.normalize().applyAxisAngle(UP, random(-0.9, 0.9));
+      strain_.time = 0;
+      strain_.wait = random(0.9, 2.2);
+    }
+    if (strain_.time > 0.34) return;
+    const much = Math.sin(strain_.time / 0.34 * Math.PI) * 11 * seconds * vigor() * (1 - 0.5 * lifting);
+    for (const [name, part] of [['chest', 1], ['shoulder_l', 1], ['shoulder_r', 1], ['neck', 0.9], ['pelvis', 0.8], ['hip_l', 0.7], ['hip_r', 0.7]]) flesh.push(name, a.copy(strain_.way).multiplyScalar(much * part));
+  }
+
+  /** How strong your hands are where they hold him, and how far his weight pulls them down. */
+  function weighHolds() {
+    const hands = holds.filter((hold) => !hold.blade && hold.link);
+    for (const hold of hands) {
+      const heavy = /spine|pelvis|clavicle|thigh/.test(hold.bone), strong = hold.hand?.userData?.strong ?? 1; // Bigfoot is much stronger than you
+      hold.link.strength = (heavy ? 0.85 : 1.1) * (hands.length > 1 ? 1.6 : 1) * strong;
+      hold.link.sinks = lifting * 0.075 * person.girth * size / hands.length / strong;
     }
   }
 
@@ -1471,7 +1528,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       if (isFinger && far > 0.032) return false;       // you only get a finger when you really go for it
       if (far - thick_ * 2.2 > reach) return false;
       const thick = Math.max(skinAt(first, second, thick_, at), thick_ * 0.8), gap = far - thick;
-      const aim = isFinger ? far * 11 : far / thick * (first === 'neck_01' ? 0.62 : 1); // how close to the middle of this part your hand is. His throat is easy to get
+      const aim = isFinger ? far * 11 + 0.3 : far / thick * (kindOf(first) === 'hand' ? 1.3 : 1) * (first === 'neck_01' ? 0.62 : 1); // how close to the middle of this part your hand is. His throat is easy to get
       if (gap < reach && (!best || aim < best.aim)) best = { bone: first, gap, aim, at: b.clone() };
       return false;
     };
@@ -1487,6 +1544,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
 
   /** A hand takes hold of him, or of a part that came off. Returns the hold; move its `at` along with your hand. */
   function take(hand, handAt, spot) {
+    rescue();
     const hold = {
       hand, at: new THREE.Vector3(), offset: new THREE.Vector3(), bone: spot.bone ?? null, piece: spot.piece ?? null,
       pulling: 0, torn: 0, bending: 0, cracked: false, link: null,
@@ -1494,11 +1552,12 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       letGo() { drop(hold); },
     };
     if (hold.piece) {
-      hold.at.lerpVectors(spot.a.at, spot.b.at, spot.t);
+      hold.offset.lerpVectors(spot.a.at, spot.b.at, spot.t).sub(handAt).multiplyScalar(0.35); // the grip closes most of the gap
+      hold.at.copy(handAt).add(hold.offset);
       hold.link = { a: spot.a, b: spot.b, t: spot.t, at: hold.at };
-      hold.piece.holds.push(hold.link);
-      hold.piece.still = 0;
+      hold.piece.hold(hold.link, hand);
       loose_.push(hold);
+      return hold;
     } else {
       wake();
       const [from, to] = flesh.ends(hold.bone);
@@ -1508,10 +1567,12 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       const t = THREE.MathUtils.clamp(b.subVectors(spot.at, from.at).dot(a) / Math.max(a.lengthSq(), 1e-6), 0, 1);
       hold.link = { a: from, b: end, t: end === from ? 0 : t, at: hold.at.clone() };
       if (hand?.getWorldQuaternion && !brain) { // your hand turns him too: what is close to it stays the way you grabbed it
-        const strong = /spine|clavicle|pelvis/.test(hold.bone) ? { chest: 0.10, neck: 0.09, shoulder_l: 0.08, shoulder_r: 0.08, pelvis: 0.05, hip_l: 0.03, hip_r: 0.03, top: 0.03 }
-          : /neck|head/.test(hold.bone) ? { neck: 0.09, top: 0.08, chest: 0.04, shoulder_l: 0.04, shoulder_r: 0.04 }
-            : { [from.name]: 0.07, [end.name]: 0.07 };
-        hold.link.grip = { turn: new THREE.Quaternion(), start: hand.getWorldQuaternion(new THREE.Quaternion()).invert(), list: Object.entries(strong).filter(([name]) => flesh.points[name]?.on).map(([name, much]) => [flesh.points[name], flesh.points[name].at.clone().sub(spot.at), much]) };
+        const trunk = /spine|clavicle|pelvis/.test(hold.bone), neck_ = /neck|head/.test(hold.bone);
+        const strong = trunk ? { chest: 0.13, neck: 0.11, shoulder_l: 0.11, shoulder_r: 0.11, pelvis: 0.07, hip_l: 0.05, hip_r: 0.05, top: 0.04 }
+          : neck_ ? { neck: 0.20, top: 0.20, chest: 0.05, shoulder_l: 0.05, shoulder_r: 0.05 }
+            : { [from.name]: 0.26, [end.name]: 0.26 };                    // an arm or a leg lies firmly in your hand
+        hold.link.grip = { firm: trunk ? 0.012 : 0.022, turn: new THREE.Quaternion(), start: hand.getWorldQuaternion(new THREE.Quaternion()).invert(), list: Object.entries(strong).filter(([name]) => flesh.points[name]?.on).map(([name, much]) => [flesh.points[name], flesh.points[name].at.clone().sub(spot.at), much]) };
+        if (halved) firmHalf(hold.link);
       }
       flesh.holds.push(hold.link);
       holds.push(hold);
@@ -1521,6 +1582,35 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     }
     hold.offset.copy(hold.at).sub(handAt).multiplyScalar(0.35); // the grip closes most of the gap
     return hold;
+  }
+
+  /** Half a body lies firmly in your hand: only what belongs to that half turns with it. */
+  function firmHalf(link) {
+    if (!link?.grip) return;
+    link.grip.list = link.grip.list.filter(([p]) => !!p.low === !!link.a.low);
+    for (const one of link.grip.list) one[2] = Math.max(one[2], 0.30);
+    link.grip.firm = 0.03;
+  }
+
+  /** He was sinking into the floor already, but somebody takes him: he stays. */
+  function rescue() {
+    keptAt = lived;
+    if (sinking <= 0) return;
+    sinking = 0;
+    asleep = false;
+    body.position.y = 0;
+    for (const piece of pieces) piece.sink(0);
+    body.updateMatrixWorld(true);
+  }
+
+  /** Something went wrong for a moment, and a number isn't a number any more: his joints go back to where his bones were. */
+  function mend() {
+    for (const p of flesh?.list ?? []) {
+      if (Number.isFinite(p.at.x + p.at.y + p.at.z + p.old.x + p.old.y + p.old.z)) continue;
+      p.at.copy(Number.isFinite(p.anim.x + p.anim.y + p.anim.z) ? p.anim : a.copy(body.position).setY(1));
+      p.old.copy(p.at);
+    }
+    for (const spot of [body.position, going, wasAt]) if (!Number.isFinite(spot.x + spot.y + spot.z)) spot.set(0, 0, 0);
   }
 
   function drop(hold) {
@@ -1581,8 +1671,8 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       hold.pulling = 0;
       // How hard you pull: how far your hands are ahead of him, and how far he is dragged away from where he wants to be.
       const { a: from, b: to, t } = hold.link;
-      const apart = flesh.stretch(hold.link) * 2.4;
-      const dragged = state === 'dead' || state === 'down' ? 0 : a.lerpVectors(from.goal, to.goal, t).distanceTo(hold.at) - 0.3;
+      const apart = Math.max(flesh.stretch(hold.link) - (hold.link.sinks ?? 0) - (hold.link.lag ?? 0), 0) * 2.4;
+      const dragged = state === 'dead' || state === 'down' ? 0 : a.lerpVectors(from.goal, to.goal, t).distanceTo(hold.at) - 0.3 - (yours < 2 ? 0.8 * (SLACK[kindOf(hold.bone)] ?? 0) * size : 0); // walking with him by the hand doesn't tear his arm off
       const alone = yours < 2;
       hold.pulling = THREE.MathUtils.clamp((Math.max(apart, dragged * (alone ? 1 : 1.6)) - (alone ? 0.14 : 0.06) - (hold.bone === 'neck_01' && !holds.some((one) => !one.blade && /spine|pelvis|clavicle|arm|head/.test(one.bone)) ? 0.22 : 0)) / 0.3, 0, alone ? 0.7 : 1);
       const { pull: need } = PARTS[kindOf(bone)];
@@ -1844,7 +1934,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       hold.link = { a: spot.a, b: spot.b, t: spot.t, at: hold.at };
       hold.pulling = 0;
       hold.ripped = true;
-      piece.holds.push(hold.link);
+      piece.hold(hold.link, hold.hand);
       loose_.push(hold);
     }
 
@@ -1950,6 +2040,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     for (const slot of gashes.slots) if (slot && /^(pelvis|spine_0[12])$/.test(slot.bone)) slot.bone = a.copy(slot.middle).sub(cutAt).dot(flat) > 0 ? 'spine_02' : 'pelvis';
     gashes.keepSides((name) => name === 'spine_02' || past('spine_02').has(name));
     flesh.halve(edge.middle.clone().addScaledVector(flat, -0.02), edge.middle.clone().addScaledVector(flat, 0.02), 'pelvis', 'spine_02');
+    for (const hold of holds) firmHalf(hold.link);
     const thick = (edge.wide + edge.deep) / 2;
     for (const [holder, outwards] of [['pelvis', 1], ['spine_02', -1]]) {
       const model_ = gore?.getObjectByName('StumpTorso')?.clone();
@@ -2048,7 +2139,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
         const power = Math.min(quick * (weapon.heft ?? 1) / 7, 1);
         piece.cutAt = lived;
         const at = near.onBody.clone();
-        for (const p of [part.a, part.b]) p.old.addScaledVector(speed, -0.5 / 90);
+        for (const p of [part.a, part.b]) p.old.addScaledVector(speed, -0.5 * piece.dt);
         piece.still = 0;
         blood.spray(at, a.copy(speed).normalize(), UP, 0.35 + 0.4 * power, weapon.blunt ? 'smash' : 'cut');
         if (power > 0.5) blood.chunks(at, a.copy(speed).normalize(), UP, 2, 0.008);
@@ -2134,7 +2225,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     for (const link of [...piece.holds]) {
       const spots = [nearOne, farOne].map((one) => one.near(link.at, 9)).sort((x, y) => x.gap - y.gap);
       Object.assign(link, { a: spots[0].a, b: spots[0].b, t: spots[0].t });
-      spots[0].piece.holds.push(link);
+      spots[0].piece.hold(link, link.hand);
       const hold = loose_.find((one) => one.link === link);
       if (hold) hold.piece = spots[0].piece;
     }
@@ -2522,6 +2613,31 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   }
 
   /** Checks one of your fists against his body. Returns how hard it hit, from 0 to 1. */
+  /** The fist or the foot of a player who is Bigfoot: `fat` is how big that is, and `amount` what it does. Returns how hard it landed. */
+  function bash(path, fat, amount) {
+    if (!isNear(path.to)) return 0;
+    let best = null;
+    for (let step = 1; step <= 5; step++) {
+      const from = new THREE.Vector3().lerpVectors(path.oldFrom, path.from, step / 5), to = new THREE.Vector3().lerpVectors(path.oldTo, path.to, step / 5);
+      if (from.distanceToSquared(to) < 1e-6) to.y += 0.001;
+      eachPart((first, thick, weight, second) => {
+        const near = closest(from, to, c, d), gap = near.gap - skinAt(first, second, thick, near.onBlade) - fat;
+        if (gap < 0 && (!best || gap < best.gap)) best = { first, gap, at: near.onBody.clone() };
+        return false;
+      }, STRAIGHT_AT);
+      if (best) break;
+    }
+    if (!best) return 0;
+    const speed = path.speedAt(path.to, new THREE.Vector3()), quick = speed.length();
+    if (quick < 1) return 0;
+    const power = Math.min(quick / 1.9, 1), way = speed.divideScalar(quick);
+    for (const [kind, loud, pitch] of [['smash', 1.2, 0.7], ['punch', 1.2, 0.6]]) { noise(kind, best.at, loud * (0.5 + 0.5 * power), pitch); tell('noise', kind, best.at.clone(), loud * (0.5 + 0.5 * power), pitch); }
+    if (power > 0.6) blood.spray(best.at, way, way.clone().negate(), 0.6 * power, 'smash');
+    hurt(best.first, amount * power * (player ? 0.65 : 1), way.clone(), power, true, 3.4 * power);
+    if (!puppet && !brain) for (const name of ['chest', 'pelvis', 'neck']) flesh.push(name, a.copy(way).multiplyScalar(3.2 * power).addScaledVector(UP, 1.4 * power)); // he flies
+    return power;
+  }
+
   function punchWith(path, glove = false) {
     const fat = glove ? FIST_SIZE + 0.035 : FIST_SIZE;
     if (!isNear(path.to)) return 0;
@@ -3330,6 +3446,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     }
 
     lived += seconds;
+    if (enemy.held) keptAt = lived;
     if (tiny.length) { const close = Math.hypot(headAt.x - body.position.x, headAt.z - body.position.z) < 2.8; for (const part of tiny) part.visible = close; }
     knocked -= seconds;
     if (isUp()) landed_ = state === 'waiting' || clock > 0.05 ? false : landed_;
@@ -3445,6 +3562,17 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     bone.updateMatrixWorld(true);
   }
 
+  /** When the real arm of a player is longer than this one, it stretches a little, so his hand is where it really is. */
+  function longArm(upper, lower, hand, at) {
+    for (const bone of [lower, hand]) bone.position.copy((bone.userData.home ??= bone.position.clone()));
+    upper.updateMatrixWorld(true);
+    a.setFromMatrixPosition(upper.matrixWorld); b.setFromMatrixPosition(lower.matrixWorld); c.setFromMatrixPosition(hand.matrixWorld);
+    const long = THREE.MathUtils.clamp(a.distanceTo(at) / ((a.distanceTo(b) + b.distanceTo(c)) * 0.99), 1, 1.5);
+    if (long === 1) return;
+    for (const bone of [lower, hand]) bone.position.multiplyScalar(long);
+    upper.updateMatrixWorld(true);
+  }
+
   function showPuppet(seconds, headAt) {
     if (!seen.fresh) return;
     const far = a.subVectors(seen.at, body.position).setY(0).length();
@@ -3458,7 +3586,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     flesh.readGoals();
     flesh.show(seen.joints, seen.count, seconds);
     for (const hold of holds) hold.link.at.copy(hold.at);
-    if (holds.length && !player) flesh.nudge();                // what you hold stays in your hand
+    if (holds.length && !player) { weighHolds(); flesh.nudge(seconds); }                // what you hold stays in your hand
     bend(seconds);
     flesh.pose(1);
     if (player) {
@@ -3467,6 +3595,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       for (const s of ['l', 'r']) {
         const hand = seen.hands[s];
         if (!hand.on) continue;
+        longArm(bones[`upperarm_${s}`], bones[`lowerarm_${s}`], bones[`hand_${s}`], hand.at);
         reachTo(bones[`upperarm_${s}`], bones[`lowerarm_${s}`], bones[`hand_${s}`], hand.at);
         turnTo(`hand_${s}`, hand.turn);
         for (const finger of FINGERS) for (const k of [1, 2, 3]) {
@@ -3558,7 +3687,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
 
   let gloves = null;
   const enemy = {
-    contacts, kickWith, shove, brain, shootAt,
+    contacts, kickWith, bash, shove, brain, shootAt,
     /** Boxing gloves on his hands, for another player. */
     glove(yes) { if (yes || gloves) (gloves ??= makeGloves({ bones, rest, restInverse })).wear(yes); },
     get gloved() { return !!gloves?.on; }, knockOut, touch, skinAt,
@@ -3615,13 +3744,13 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       if (state !== 'dead' && state !== 'dying') die();
     },
     /** Somebody else holds him, or a part of him. Returns the hold; move its `at` along with that hand. */
-    heldFromAfar({ bone, tag, blade }, at) {
+    heldFromAfar({ bone, tag, blade }, at, hand = null) {
       if (tag) {
         const spot = pieces.find((one) => one.tag === tag)?.near(at, 9);
-        return spot ? take(null, at, spot) : null;
+        return spot ? take(hand, at, spot) : null;
       }
       if (puppet || !bones[bone] || gone.has(bone)) return null;
-      const hold = take(null, at, { bone, at });
+      const hold = take(blade ? null : hand, at, { bone, at });
       if (blade) { hold.blade = true; hold.link.power = 0.8; }
       return hold;
     },
@@ -3649,7 +3778,9 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     get flesh() { return flesh; },
     get isUp() { return isUp(); },
     get steps() { return state === 'rising' ? { back: steps === FROM_BACK, time: clock / riseTime } : null; },
-    get deadFor() { return state === 'dead' ? clock : 0; },
+    /** How long he has been lying there dead, since somebody last held him. */
+    get deadFor() { return state === 'dead' ? Math.min(clock, lived - keptAt) : 0; },
+    mend,
     /** Takes him out of the game and frees the memory he used. */
     remove() {
       share = null;

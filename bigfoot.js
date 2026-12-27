@@ -10,7 +10,8 @@ const TURNS = 2.6;                    // how quickly he turns to you (radians pe
 const LEGS = 210;                     // how much his legs can take before he goes down
 const HEALS = 5;                      // how much of that comes back every second
 const RAGES_AT = 0.5;                 // below this part of his health he gets faster, and rests less
-const HOLDS = 2.6;                    // seconds he looks at you before he throws you
+const HOLDS = 1.35;                   // seconds he looks at you before he tears your arm off,
+const TEARS = 0.86, TORN = 1.62;      // when it comes off, and when he throws you away
 const LETS_GO = 60;                   // hurt him this much while he holds you, and he drops you
 const DOWN_FROM = 0.75, DOWN_TO = 5.4; // the part of `Down` in which he lies on his hands
 
@@ -52,7 +53,8 @@ export function makeBrain(him) {
   let done = false;              // this attack hit you, or was stopped
   let grounded = false;
   let breather = 0.2, legs = LEGS, raging = false, greeted = false, reels = 0, growls = 2, since = 0, sinceRock = 0, runs = false;
-  let prey = null, squeezed = 0, heldFor = 0, struggle = 0; // whom he holds
+  let foe = null;               // whom he fights
+  let prey = null, squeezed = 0, heldFor = 0, struggle = 0, tore = false; // whom he holds
   const feet = { l: 0, r: 0 };
   him.glow(1.1);                // his eyes are always a bit bright, deep under his brow
 
@@ -86,7 +88,7 @@ export function makeBrain(him) {
 
   function choose(distance, aside) {
     if (Math.abs(aside) > 1.1) return distance < 2.2 ? 'Stomp' : null;
-    const fits = Object.entries(MOVES).filter(([name, one]) => name !== 'Rock' && name !== last && distance >= one.near && distance <= one.far && (!one.limb.startsWith('hand') || !him.broken(one.limb.at(-1))) && !(name === 'Grab' && !him.canGrab()));
+    const fits = Object.entries(MOVES).filter(([name, one]) => name !== 'Rock' && name !== last && distance >= one.near && distance <= one.far && (!one.limb.startsWith('hand') || !him.broken(one.limb.at(-1))) && !(name === 'Grab' && (!him.canGrab() || foe?.big?.())));
     if (!fits.length) return null;
     let left = Math.random() * fits.reduce((sum, [, one]) => sum + one.often, 0);
     return (fits.find(([, one]) => (left -= one.often) <= 0) ?? fits[0])[0];
@@ -141,6 +143,7 @@ export function makeBrain(him) {
     done = true;
     prey = target;
     heldFor = struggle = squeezed = 0;
+    tore = false;
     him.play('Lift', 0.10);
     attack = 'Hold';
     him.enter('punching');
@@ -155,11 +158,18 @@ export function makeBrain(him) {
     if (!him.alive(prey) || him.broken('r')) { release(); attack = null; breather = 0.6; return him.enter('hunting'); }
     heldFor += seconds;
     prey.carry?.(palm(v1), null);
-    if (attack === 'Hold') {
-      if (him.clock > 0.5 && him.clock - seconds <= 0.5) { him.play('Hold', 0.2); him.say('roar', him.place('head', v1), 1.3, 0.85); him.shake(0.6); }
+    if (attack === 'Hold' || attack === 'Rip') {
+      if (attack === 'Hold' && him.clock > 0.5 && him.clock - seconds <= 0.5) { him.play('Hold', 0.2); him.say('roar', him.place('head', v1), 1.3, 0.85); him.shake(0.6); }
       if (him.clock > 0.5 && him.clock < 1.7) him.face(1);
+      if (attack === 'Rip' && !tore && him.clock >= TEARS) { // and off it comes
+        tore = true;
+        him.place('hand_l', v1).lerp(him.place('middle_02_l', v2), 0.85);
+        prey.rip?.(v1.clone());
+        him.say('roar', him.place('head', v1), 1.4, 0.9);
+        him.shake(0.8);
+      }
       if ((squeezed += seconds) > 0.8) { squeezed = 0; prey.hit(5 * him.person.power, 'belly', him.body.position, 0); }
-      if (struggle > LETS_GO) { // you hurt him too much
+      if (struggle > LETS_GO && !tore) { // you hurt him too much
         release();
         him.play('Stagger', 0.08);
         him.say('beastpain', him.place('head', v1), 1.2, 0.85);
@@ -167,7 +177,11 @@ export function makeBrain(him) {
         attack = null;
         return him.enter('hurt');
       }
-      if (heldFor > HOLDS) { attack = 'Throw'; him.play('Throw', 0.12); him.enter('punching'); }
+      if (attack === 'Hold' && heldFor > HOLDS) {
+        if (him.actions.Rip && prey.arms?.() !== 0 && !him.broken('l')) { attack = 'Rip'; him.play('Rip', 0.14); him.enter('punching'); return; }
+        tore = true;
+      }
+      if (tore && (attack === 'Hold' || him.clock > TORN)) { attack = 'Throw'; him.play('Throw', 0.12); him.enter('punching'); }
       return;
     }
     if (him.clock >= FLINGS) { // and away you go
@@ -195,6 +209,7 @@ export function makeBrain(him) {
 
   /** What he does while he stands. Returns how fast he wants to walk. */
   function think(seconds, distance, facing, target) {
+    foe = target;
     const angry = raging ? 1.15 : 1;
     breather -= seconds * angry;
     sinceRock += seconds;

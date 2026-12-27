@@ -22,6 +22,9 @@ export const PEOPLE = [
 export const MINOTAUR = { file: '16', name: 'Minotaur', boss: true, grime: 0.2, health: 1300, speed: 1.00, power: 1.00, height: 2.604, girth: 1.22, tough: 3.4, snout: [0, -0.18, 0.36] };
 export const BIGFOOT = { file: '17', name: 'Bigfoot', boss: true, grime: 0.2, health: 1300, speed: 1.00, power: 1.00, height: 3.735, girth: 1.32, tough: 3.6, snout: [0, 0.12, 0.28], from: 17 };
 export const EVERYONE = [...PEOPLE, MINOTAUR, BIGFOOT];
+/** Everybody you can be: the last one only after you killed him. */
+export const LOOKS = [...PEOPLE, BIGFOOT];
+export const GIANT = PEOPLE.length;
 
 // Animals: they are made in animals.js. `height` is only for the menu.
 export const ANIMALS = [

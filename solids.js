@@ -1,5 +1,7 @@
 // What you can't walk or fly through on a map: houses, cars, lamp posts, and the round wall of an arena. A house is a box on the
 // ground: { x0, x1, z0, z1, high }. An arena is a ring: everybody stays inside. Everything is in metres.
+import * as THREE from 'three';
+
 export const solids = { boxes: [], ring: null };   // ring: { r, high, doors: [{ x, half, deep, side, open }] }, with doors at z = side * r
 
 /** Sets the walls of a map. */
@@ -117,4 +119,41 @@ export function nearby(at, far, list = []) {
   list.length = 0;
   for (const box of solids.boxes) if (at.x > box.x0 - far && at.x < box.x1 + far && at.z > box.z0 - far && at.z < box.z1 + far) list.push(box);
   return list;
+}
+
+/**
+ * Where a straight thing from `a` (in your hand) to `b` (its tip) runs into a box. Returns { at, out, deep }: the place on it that is deepest
+ * inside, the way out and how far, or null. A thing that starts inside the box is let through.
+ */
+export function into(a, b, x0, x1, y0, y1, z0, z1, fat) {
+  const low = [x0 - fat, y0 - fat, z0 - fat], high = [x1 + fat, y1 + fat, z1 + fat], from = [a.x, a.y, a.z], way = [b.x - a.x, b.y - a.y, b.z - a.z];
+  let near = 0, far = 1, side = -1;
+  const leaves = [1, 1, 1];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(way[i]) < 1e-7) { if (from[i] < low[i] || from[i] > high[i]) return null; continue; }
+    const one = (low[i] - from[i]) / way[i], two = (high[i] - from[i]) / way[i], first = Math.min(one, two);
+    if (first > near) { near = first; side = i; }
+    leaves[i] = Math.max(one, two);
+    far = Math.min(far, leaves[i]);
+  }
+  if (side < 0 || near >= far) return null;
+  // as far as it goes on next to that side: what sticks out at another side doesn't count
+  let end = 1;
+  for (let i = 0; i < 3; i++) if (i !== side) end = Math.min(end, leaves[i]);
+  const out = new THREE.Vector3().setComponent(side, way[side] > 0 ? -1 : 1);
+  return { at: new THREE.Vector3(from[0] + way[0] * end, from[1] + way[1] * end, from[2] + way[2] * end), out, deep: Math.abs(way[side]) * (end - near) };
+}
+
+/** Everything of the map that a weapon from `a` to `b` runs into: the ground, houses, cars, and the wall of an arena. */
+export function blocks(a, b, fat, edge, list) {
+  for (const p of [a, b]) if (p.y < fat && Math.abs(p.x) < edge && Math.abs(p.z) < edge) list.push({ at: p.clone(), out: new THREE.Vector3(0, 1, 0), deep: fat - p.y, hard: 1, ground: true });
+  for (const box of solids.boxes) {
+    if (Math.min(a.x, b.x) > box.x1 + fat || Math.max(a.x, b.x) < box.x0 - fat || Math.min(a.z, b.z) > box.z1 + fat || Math.max(a.z, b.z) < box.z0 - fat) continue;
+    const hit = into(a, b, box.x0, box.x1, -1, box.high, box.z0, box.z1, fat);
+    if (hit) list.push({ ...hit, hard: 1, ground: true });
+  }
+  if (solids.ring && b.y < solids.ring.high) {
+    const far = Math.hypot(b.x, b.z), deep = far - (solids.ring.r - fat);
+    if (deep > 0 && deep < 2.5 && !solids.ring.doors?.some((door) => Math.abs(b.x - door.x) < door.half + 0.3 && b.z * door.side > 0)) list.push({ at: b.clone(), out: new THREE.Vector3(-b.x / far, 0, -b.z / far), deep, hard: 1, ground: true });
+  }
 }

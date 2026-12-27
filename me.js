@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=22';
-import { makePersonLookReal, patch } from './looks.js?v=22';
-import { LONG_ENOUGH, alongArm, bonesOf, copyLook, keepOnly, outfitFor, skinTone } from './avatar.js?v=22';
-import { Chest } from './chest.js?v=22';
-import { makeGloves } from './guns.js?v=22';
-import { makeLimbs } from './limbs.js?v=22';
-import { handFrame } from './realhands.js?v=22';
-import { JOINTS } from './body.js?v=22';
-import { flightHits, frame, middleOf } from './reach.js?v=22';
-import { Soak } from './soak.js?v=22';
+import { makeWounds } from './blood.js?v=23';
+import { makePersonLookReal, patch } from './looks.js?v=23';
+import { LONG_ENOUGH, alongArm, bonesOf, copyLook, keepOnly, outfitFor, skinTone } from './avatar.js?v=23';
+import { Chest } from './chest.js?v=23';
+import { makeGloves } from './guns.js?v=23';
+import { makeLimbs } from './limbs.js?v=23';
+import { handFrame } from './realhands.js?v=23';
+import { JOINTS } from './body.js?v=23';
+import { flightHits, frame, middleOf } from './reach.js?v=23';
+import { Soak } from './soak.js?v=23';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -62,6 +62,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
   let going = 0;                // 0: you stand, 1: your legs run
   let twist = 0;
   let legless = false;
+  let hidden = false;
   const hips = new THREE.Vector3(), lastHips = new THREE.Vector3(), speed = new THREE.Vector3(), way = new THREE.Vector3(0, 0, 1);
   const eyes = new THREE.Vector3(), eyesTurn = new THREE.Quaternion(), front = new THREE.Vector3(), left = new THREE.Vector3();
   const capsules = [];
@@ -120,6 +121,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
     });
     for (const part of ['Arms', 'Clothes', 'Shoes', 'Skin', 'Shadow']) first[part].removeFromParent();
     putOnClothes(null);
+    first.home.visible = !hidden;
     ready = true;
     if (waiting) { me.wear(waiting); waiting = null; }
     for (const [bone, thing] of worn) putOn(bone, thing);
@@ -320,7 +322,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
     setTurn(names[1], q3.setFromAxisAngle(axis, turned * 0.22).multiply(lowerTurn));
     setTurn(`lowerarm_twist_${s}`, q3.setFromAxisAngle(axis, turned * 0.86).multiply(lowerTurn));
     setTurn(names[2], handTurn);
-    bones[names[2]].scale.setScalar(1 / size); // your hands keep their real size
+    bones[names[2]].scale.setScalar(hidden ? 1 : (head.parent?.scale.x ?? 1) / size); // your hands keep their real size
     bones[names[2]].updateMatrixWorld(true);
   }
 
@@ -479,7 +481,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
   function moveFingers(seconds) {
     for (const side of sides) {
       const data = side.grip?.userData;
-      side.real = !!(side.tracked && data.isHand && data.bends && !data.weapon && !data.holding && !gloves?.on);
+      side.real = !!(side.tracked && data.isHand && data.bends && !data.weapon && !data.holding && !data.table && !gloves?.on);
       if (side.real) followFingers(side, data.bends, seconds);
     }
     for (const one of fingers) {
@@ -488,7 +490,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
       const { grip } = side;
       const buttons = grip?.userData.gamepad?.buttons;
       const squeeze = buttons?.[1]?.value ?? 0, trigger = buttons?.[0]?.value ?? 0;
-      const weapon = grip?.userData.weapon, holding = grip?.userData.holding;
+      const weapon = grip?.userData.weapon, holding = grip?.userData.holding || grip?.userData.table;
       const wanted = weapon || gloves?.on ? 1 : holding ? 0.8 : one.name === 'index' ? Math.max(squeeze, trigger) : squeeze;
       one.amount = damp(one.amount, side.tracked ? wanted : 0.25, CLOSING_SPEED, seconds);
       q3.slerpQuaternions(one.open, holding || weapon ? one.hold : one.fist, one.amount);
@@ -525,7 +527,12 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
     get ready() { return ready; },
     get soak() { return soak; },
     get yaw() { return yaw; },
-    get size() { return standing / EYES.y; },
+    get size() { return standing / EYES.y * (head.parent?.scale.x ?? 1); },
+    /** How high your eyes are when you stand, for real. */
+    get tall() { return standing; },
+    /** You are Bigfoot: you see his body, and not your own. */
+    get hidden() { return hidden; },
+    set hidden(yes) { hidden = yes; if (first.home) first.home.visible = !yes; },
     /** Call this every frame while you play. */
     update(seconds, playing) {
       root.visible = playing && ready;
@@ -535,7 +542,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
       const now = head.position.y;
       if (now > standing) standing = Math.min(now, 2.05);
       else if (now > standing - 0.07) standing = damp(standing, Math.max(now, 1.45), 0.4, seconds);
-      const size = standing / EYES.y;
+      const size = standing / EYES.y * (head.parent?.scale.x ?? 1);     // as Bigfoot you are twice as big
       for (const side of sides) {
         side.grip = grips.find((grip) => grip.userData.side === side.name);
         side.tracked = !!side.grip?.visible && side.grip.userData.connected !== false;
@@ -543,7 +550,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
         side.grip.updateWorldMatrix(true, false);
         m1.multiplyMatrices(side.grip.userData.carried ?? side.grip.matrixWorld, side.hold); // with a heavy weapon your hand stays at its handle
         side.hand.setFromMatrixPosition(m1);
-        side.turn.setFromRotationMatrix(m1).multiply(q4.copy(restTurn[`hand_${side.s}`]).invert());
+        side.turn.setFromRotationMatrix(m1.extractRotation(m1)).multiply(q4.copy(restTurn[`hand_${side.s}`]).invert());
         side.gripTurn ??= new THREE.Quaternion();
         side.grip.getWorldQuaternion(side.gripTurn);
       }
@@ -577,6 +584,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
       JOINTS.forEach(([name, bone], i) => {
         if (name === 'top') v1.copy(home.head).setY(home.head.y + 0.19).applyMatrix4(m1.multiplyMatrices(bones.head.matrixWorld, restInverse.head));
         else place(bone, v1);
+        if (hidden) v1.addScaledVector(front, -0.32);     // Bigfoot's head hangs far in front of his chest
         v1.toArray(target, i * 3);
       });
     },
@@ -638,12 +646,16 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
     /** A place on you to aim at: head, chin, jawL, jawR, chest, belly, ribsL or ribsR. */
     zone(name, target) {
       if (!root.visible || !ready) return null;
-      if (name === 'head' || name === 'chin' || name.startsWith('jaw')) {
+      if (!hidden && (name === 'head' || name === 'chin' || name.startsWith('jaw'))) {
         place('head', target).lerp(eyes, 0.55);
         if (name === 'chin') target.y -= 0.09;
         else if (name !== 'head') target.addScaledVector(left, name === 'jawL' ? 0.065 : -0.065).setY(target.y - 0.045);
         else target.y -= 0.02;
         return target;
+      }
+      if (hidden) { // you are four metres tall: they reach your belly and your legs
+        const low = name === 'chest' ? 1.55 : name === 'belly' || name.startsWith('ribs') ? 1.25 : 1.7;
+        return target.copy(hips).setY(low).addScaledVector(front, 0.35).addScaledVector(left, name.endsWith('L') ? 0.3 : name.endsWith('R') ? -0.3 : 0);
       }
       const [bone, forward, aside, up] = { chest: ['spine_03', 0.10, 0, 0.12], belly: ['spine_01', 0.11, 0, 0], ribsL: ['spine_02', 0.06, 0.13, 0.03], ribsR: ['spine_02', 0.06, -0.13, 0.03] }[name];
       return place(bone, target).addScaledVector(front, forward).addScaledVector(left, aside).addScaledVector(UP, up);

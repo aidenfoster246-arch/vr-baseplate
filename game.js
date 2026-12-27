@@ -1,27 +1,29 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=22';
-import { Chest } from './chest.js?v=22';
-import { makeRocks } from './rocks.js?v=22';
-import { MAPS, makeMaps } from './maps.js?v=22';
-import { hits as hitsWall, keepOut } from './solids.js?v=22';
-import { makeCrowd } from './crowd.js?v=22';
-import { makeHands } from './hands.js?v=22';
-import { makeHealth } from './health.js?v=22';
-import { dress, makeAvatars } from './avatar.js?v=22';
-import { makeGuns } from './guns.js?v=22';
-import { makeHint } from './hint.js?v=22';
-import { makeMe } from './me.js?v=22';
-import { makeMenu } from './menu.js?v=22';
-import { makeOnline } from './online.js?v=22';
-import { EDGE_TURNED } from './enemy.js?v=22';
-import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=22';
+import { makeBlood } from './blood.js?v=23';
+import { Chest } from './chest.js?v=23';
+import { makeRocks } from './rocks.js?v=23';
+import { MAPS, makeMaps } from './maps.js?v=23';
+import { torn } from './limbs.js?v=23';
+import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=23';
+import { makeCrowd } from './crowd.js?v=23';
+import { makeHands } from './hands.js?v=23';
+import { makeHealth } from './health.js?v=23';
+import { dress, makeAvatars } from './avatar.js?v=23';
+import { makeGiant } from './giant.js?v=23';
+import { makeGuns } from './guns.js?v=23';
+import { makeHint } from './hint.js?v=23';
+import { makeMe } from './me.js?v=23';
+import { makeMenu } from './menu.js?v=23';
+import { makeOnline } from './online.js?v=23';
+import { EDGE_TURNED } from './enemy.js?v=23';
+import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=23';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=22';
-import { drawOnce, sendNext } from './smooth.js?v=22';
-import { makeSound } from './sound.js?v=22';
-import { makeSparks } from './sparks.js?v=22';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=22';
-import { SUN, makeWorld } from './world.js?v=22';
+import { makeRealHands } from './realhands.js?v=23';
+import { drawOnce, sendNext } from './smooth.js?v=23';
+import { makeSound } from './sound.js?v=23';
+import { makeSparks } from './sparks.js?v=23';
+import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=23';
+import { SUN, makeWorld } from './world.js?v=23';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -33,6 +35,7 @@ const BASEPLATE_SIZE = 100;   // how wide the baseplate is
 const STICK_DEAD_ZONE = 0.15;  // ignore tiny thumbstick drift
 const EDGE_DISTANCE = 0.3;    // stop this far from the edge
 const TABLE_GAP = 0.16;       // how close you can walk to the table
+const LOST_HAND = 1.1;         // seconds a bare hand that the cameras lost goes on holding what it has
 const BODY_REACH = 0.07;      // how close your hand must be to an enemy to grab him
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -58,6 +61,8 @@ const grips = [0, 1].map((i) => {
   const grip = renderer.xr.getControllerGrip(i); // follows your controller
   player.add(grip);
   grip.addEventListener('connected', ({ data }) => {
+    if (grip.userData.lostAt && (grip.userData.side !== data?.handedness || !data?.hand)) letGo(grip, true); // another hand comes back
+    grip.userData.lostAt = 0;
     grip.userData.gamepad = data?.gamepad;
     grip.userData.side = data?.handedness;
   });
@@ -65,7 +70,8 @@ const grips = [0, 1].map((i) => {
   // Squeeze the grip button to grab: any part of your weapon, or any part of an enemy. With nothing near, it makes a fist.
   grip.addEventListener('squeezestart', () => grab(grip));
   grip.addEventListener('squeezeend', () => letGo(grip));
-  grip.addEventListener('disconnected', () => letGo(grip, true));
+  // Two bare hands close together: the cameras lose one of them for a moment. It doesn't let go of anything yet.
+  grip.addEventListener('disconnected', () => { if (grip.userData.isHand && (grip.userData.holding || grip.userData.weapon)) grip.userData.lostAt = performance.now(); else letGo(grip, true); });
   return grip;
 });
 const hands = makeHands(grips, player, () => me.gloved);
@@ -87,9 +93,18 @@ const pace = new THREE.Vector3();       // how fast you are going right now
 function grab(grip, reach = BODY_REACH) {
   if (grip.userData.lost) return; // there is no hand
   weapons.firm(grip); // a weapon that just appeared in your hand: now you really hold it
-  if (grip.userData.holding || grip.userData.weapon) return;
+  if (grip.userData.holding || grip.userData.weapon || grip.userData.table) return;
+  if (giant?.on) { grabBig(grip); return; }
   const weapon = weapons.near(grip);
   const body = crowd.near(grip.getWorldPosition(palm), reach);
+  if (!weapon && !body && reach === BODY_REACH) { // the table: hold on to it
+    const spot = tableSpot(palm);
+    if (spot) {
+      grip.userData.table = { at: spot, offset: palm.clone().sub(spot).multiplyScalar(0.3), speed: new THREE.Vector3() };
+      buzz(grip, 0.4, 45);
+      return;
+    }
+  }
   // with a bare hand you can also take something that lies further away: reach out to it, and close your hand
   if (!weapon && !body && grip.userData.isHand && reach === BODY_REACH) {
     const far = reachedFor(grip);
@@ -103,6 +118,81 @@ function grab(grip, reach = BODY_REACH) {
     grip.userData.holdAt = grip.worldToLocal(palm.add(grip.userData.holding.offset));
     buzz(grip, 0.7, 70);
   }
+}
+
+const BIG_REACH = 0.30;        // how close his palm has to be to somebody
+const preyAt = new THREE.Vector3(), preyWay = new THREE.Vector3();
+/** You are Bigfoot: you pick up whoever is near your palm, also another player. */
+function grabBig(grip) {
+  giant.palm(grip.userData.side, palm) ?? grip.getWorldPosition(palm);
+  let best = null;
+  for (const other of online.others.values()) {
+    if (!other.alive || !other.target?.carry || !other.avatar?.seen.fresh || other.target.big?.()) continue;
+    for (const name of ['chest', 'belly', 'head']) {
+      const at = other.target.zone(name, preyAt), far = at ? at.distanceTo(palm) : 9;
+      if (far < BIG_REACH + 0.32 && (!best || far < best.far)) best = { far, target: other.target, other };
+    }
+  }
+  if (best) {
+    grip.userData.prey = { ...best, was: palm.clone(), speed: new THREE.Vector3() };
+    buzz(grip, 1, 120);
+    sound.play('growl', palm, 1, 0.85);
+    return;
+  }
+  const body = crowd.near(palm, BIG_REACH) ?? crowd.near(grip.getWorldPosition(palm), BIG_REACH);
+  if (!body) return;
+  grip.userData.strong = 6;
+  grip.userData.holding = body.take(grip);
+  grip.userData.holdAt = grip.worldToLocal(palm.add(grip.userData.holding.offset));
+  buzz(grip, 0.8, 90);
+}
+/** Whom you hold goes where your hand goes. */
+function carryPrey(grip, seconds) {
+  const { prey } = grip.userData;
+  if (!prey) return;
+  if (!giant.on || !prey.other.alive || !online.others.has(prey.other.id)) { grip.userData.prey = null; return; }
+  if (!giant.palm(grip.userData.side, preyAt)) return;
+  prey.speed.lerp(preyWay.subVectors(preyAt, prey.was).divideScalar(seconds).clampLength(0, 16), Math.min(seconds * 12, 1));
+  prey.was.copy(preyAt);
+  prey.target.carry(preyAt, null);
+}
+function letGoPrey(grip) {
+  const { prey } = grip.userData;
+  if (!prey) return;
+  grip.userData.prey = null;
+  prey.target.carry(null, prey.speed.multiplyScalar(1.15).clampLength(0, 12));
+  if (prey.speed.length() > 3) sound.play('swish', prey.was, 1.2, 0.6);
+}
+
+const TABLE_REACH = 0.085;     // how close your hand has to be to the table to hold on to it
+/** The place on the table top that is nearest to your hand, or null when it is too far. */
+function tableSpot(at) {
+  const spot = new THREE.Vector3(THREE.MathUtils.clamp(at.x, TABLE.x - TABLE.width / 2, TABLE.x + TABLE.width / 2), THREE.MathUtils.clamp(at.y, TABLE.height - 0.05, TABLE.height), THREE.MathUtils.clamp(at.z, TABLE.z - TABLE.depth / 2, TABLE.z + TABLE.depth / 2));
+  return spot.distanceTo(at) < TABLE_REACH ? spot : null;
+}
+
+const tug = new THREE.Vector3(), handAt = new THREE.Vector3();
+/** You hold on to the table: your hand stays there, and when you pull or push, you move. Returns false when you don't. */
+function pullAlong(seconds) {
+  const on = grips.filter((grip) => grip.userData.table && grip.visible);
+  if (!on.length) return false;
+  tug.set(0, 0, 0);
+  for (const grip of on) tug.add(grip.userData.table.at).add(grip.userData.table.offset).sub(grip.getWorldPosition(handAt));
+  tug.divideScalar(on.length).setY(0).clampLength(0, 0.3);
+  player.position.add(tug);
+  player.updateMatrixWorld(true);
+  if (keepOffTable(head.getWorldPosition(headPosition), player.position, TABLE_GAP * 0.8)) player.updateMatrixWorld(true);
+  for (const grip of on) grip.userData.table.speed.lerp(handAt.copy(tug).divideScalar(seconds).clampLength(0, 4), Math.min(seconds * 14, 1));
+  pace.set(0, 0, 0);
+  thrown.set(0, 0, 0);
+  return true;
+}
+/** The hand you see stays at the table. When yours is too far away from it, it slips off. */
+function stayOnTable(grip) {
+  const { table } = grip.userData;
+  tug.copy(table.at).add(table.offset).sub(grip.getWorldPosition(handAt));
+  if (tug.length() > 0.42 || !grip.visible) return void letGo(grip, true);
+  (grip.userData.carried ??= new THREE.Matrix4()).multiplyMatrices(offHim.makeTranslation(tug), grip.matrixWorld);
 }
 
 const reachWay = new THREE.Vector3(), reachAt = new THREE.Vector3();
@@ -138,17 +228,34 @@ function showReach() {
 
 function letGo(grip, always = false) {
   weapons.letGo(grip, always);
+  letGoPrey(grip);
+  if (grip.userData.holding || grip.userData.table) grip.userData.carried = null;
+  if (grip.userData.table) thrown.add(tug.copy(grip.userData.table.speed).multiplyScalar(0.6)).clampLength(0, 3); // you pulled yourself along: you go on for a bit
+  grip.userData.table = null;
   grip.userData.holding?.letGo();
   grip.userData.holding = null;
 }
 
+const onHim = new THREE.Vector3(), offHim = new THREE.Matrix4();
+/** The hand you see stays on what it holds, also when he is too heavy to come along at once. */
+function stayOn(grip, hold) {
+  if (hold.piece || !hold.link?.soft) { grip.userData.carried = null; return; }
+  onHim.lerpVectors(hold.link.a.at, hold.link.b.at, hold.link.t).sub(hold.at);
+  if (!Number.isFinite(onHim.x) || onHim.length() > 0.7) { grip.userData.carried = null; return; }
+  (grip.userData.carried ??= new THREE.Matrix4()).multiplyMatrices(offHim.makeTranslation(onHim), grip.matrixWorld);
+}
+
 /** What you hold of an enemy follows your hand. The harder you pull and the looser it gets, the more you feel it. */
-function holdOn(time) {
+function holdOn(time, seconds) {
   for (const grip of grips) {
+    carryPrey(grip, seconds);
+    if (grip.userData.lostAt && performance.now() - grip.userData.lostAt > LOST_HAND * 1000) { grip.userData.lostAt = 0; letGo(grip, true); }
+    if (grip.userData.table) { stayOnTable(grip); continue; }
     const hold = grip.userData.holding;
     if (!hold) continue;
     hold.at.copy(grip.userData.holdAt);
     grip.localToWorld(hold.at);
+    stayOn(grip, hold);
     if (hold.ripped) { // it came off
       hold.ripped = false;
       buzz(grip, 1, 260);
@@ -178,7 +285,8 @@ const sheet = (name) => {
   picture.anisotropy = 4;
   return picture;
 };
-const me = makeMe({ scene, renderer, head, grips, blood: () => blood, noise: (kind, at, loud) => sound.play(kind, at, loud) });
+let giant = null;              // you, when you are Bigfoot (see giant.js)
+const me = makeMe({ scene, renderer, head, grips, blood: () => blood, noise: (kind, at, loud) => { if (giant?.on && kind === 'step') { sound.play('hoof', at, 0.55 + loud, 0.6); sparks.dust(at.x, at.z, 0.45); } else sound.play(kind, at, loud); } });
 const blood = makeBlood({
   scene,
   floorSize: BASEPLATE_SIZE,
@@ -235,7 +343,12 @@ function runsInto(weapon, a, b, fat, list, line) {
     const hit = crossing(a, b, lineFrom, lineTo, fat + 0.018, met(other.id));
     if (hit) list.push({ ...hit, hard: 1, metal: true, speed: theirs.path.speedAt(theirs.path.to, new THREE.Vector3()) });
   }
-  for (const contact of list) if (contact.metal) contact.push = (into) => { if (into > 0.7) clang(contact.at, Math.min(into / 7, 1), weapon.mass > 1.7 || quick > 9, weapon); };
+  const world_ = list.length;
+  blocks(a, b, Math.max(fat, 0.006), BASEPLATE_SIZE / 2, list);
+  const board = into(a, b, TABLE.x - TABLE.width / 2, TABLE.x + TABLE.width / 2, TABLE.height - 0.045, TABLE.height, TABLE.z - TABLE.depth / 2, TABLE.z + TABLE.depth / 2, Math.max(fat, 0.006));
+  if (board) list.push({ ...board, hard: 1, ground: true, wood: true });
+  for (let i = world_; i < list.length; i++) list[i].push = (into_) => knocksOn(weapon, list[i], into_);
+  for (const contact of list) if (contact.ground) continue; else if (contact.metal) contact.push = (into) => { if (into > 0.7) clang(contact.at, Math.min(into / 7, 1), weapon.mass > 1.7 || quick > 9, weapon); };
   else if (contact.haft && !(weapon.knocks > 0) && offLine(contact.at, path.from, path.to) > 0.13) { // not with the end that is meant for it
     const { push } = contact;
     contact.push = (into, seconds) => {
@@ -247,6 +360,20 @@ function runsInto(weapon, a, b, fat, list, line) {
       for (const { hand: grip } of weapon.hands) buzz(grip, 0.3 + 0.6 * power, 80);
     };
   }
+}
+
+let lastKnock = -1;
+/** Your weapon hits the ground, a wall or the table: you hear and feel it, and iron on stone makes sparks. */
+function knocksOn(weapon, { at, out, wood }, hard) {
+  const now = performance.now() / 1000;
+  if (hard < 0.9 || now - lastKnock < 0.12) return;
+  lastKnock = now;
+  const much = Math.min(hard / 8, 1), big = weapon.mass > 4;
+  if (wood || weapon.blunt) sound.play(big ? 'thud' : 'haft', at, 0.3 + 0.7 * much, big ? 0.8 : 1);
+  else sound.play('clash', at, 0.25 + 0.5 * much, 0.92);
+  if (!wood && !/bat|spear|shovel/.test(weapon.kind) && hard > 2) sparks.burst(at, out, much * 0.7);
+  if (big && hard > 2.5) { sparks.dust(at.x, at.z, 0.4 + 0.5 * much); shake(0.5 * much, at); }
+  for (const { hand: grip } of weapon.hands) buzz(grip, 0.25 + 0.6 * much, 40 + 70 * much);
 }
 
 /** How far `at` is from the line a-b. */
@@ -335,10 +462,10 @@ const crowd = makeCrowd({
       guard.blocked?.(at);
     },
   },
-  targets: () => online.targets(headAt, hitYou, yourGuards, carryYou, pace),
+  targets: () => online.targets(headAt, hitYou, yourGuards, carryYou, pace, { big: () => giant.on, rip: ripYou, arms: () => ['arm_l', 'arm_r'].filter((limb) => me.limbs?.has(limb)).length }),
   most: (n) => online.room(n),
   came: (enemy) => { online.came(enemy); enters(enemy); },
-  killed: () => maps.cheer(1),
+  killed: (one) => { maps.cheer(1); if (one.person.name === 'Bigfoot') youKilledHim(one); },
   sinks: (enemy) => online.sinks(enemy),
   goes: (enemy) => online.goes(enemy),
 });
@@ -349,6 +476,7 @@ const thrown = new THREE.Vector3();     // how fast a really hard hit throws you
 const carried = { on: false, flies: false, at: new THREE.Vector3(), speed: new THREE.Vector3(), seen: 0 };
 /** Somebody carries you at a place, or (without a place) lets go of you with a speed. */
 function carryYou(at, speed = null) {
+  if (at && giant.on) return; // you are too big for that
   if (at) { carried.on = true; carried.flies = false; carried.at.copy(at); carried.seen = 0; return; }
   if (!carried.on) return;
   carried.on = false;
@@ -397,6 +525,7 @@ function fly(seconds) {
 
 /** Something hits you. `zone` is where, `from` where it came from, and `throws` how hard it throws you back. */
 function hitYou(damage, zone, from, throws = 0, axe = false) {
+  if (giant.on) { damage *= 0.3; throws *= 0.15; axe = false; } // you hardly feel it
   // the axe of the Minotaur can take an arm or a leg. That doesn't kill you
   if (axe && Math.random() < 0.5) {
     const left = ['arm_l', 'arm_r', 'leg_l', 'leg_r'].filter((limb) => me.limbs?.has(limb) && (/head|chest/.test(zone) ? limb.startsWith('arm') : true));
@@ -429,7 +558,7 @@ const online = makeOnline({
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
   noise: (...what) => sound.play(...what),
   say: (text) => { menu.say(text); if (!menu.open) hint.say(text); },
-  carry: carryYou,
+  carry: carryYou, rip: ripYou,
   map: { get now() { return maps.wanted; }, go: (key) => changeMap(key, false), gate: () => maps.openGate(null) },
   changed: () => menu.change(ONLINE, online.items()),
   maimed: loseLimb,
@@ -446,6 +575,8 @@ const avatars = makeAvatars({
     menu.change(AVATAR, avatars.items());
     online.become(look, wear);
     const mine = (avatars.wanted = `${look} ${wear}`);
+    giant.want(look === GIANT);
+    if (look === GIANT) return void me.wear(null);
     try {
       const gltf = await dress(await new GLTFLoader().loadAsync(`./models/enemies/${PEOPLE[look].file}.glb`), wear);
       if (mine === avatars.wanted) me.wear(gltf);
@@ -453,11 +584,37 @@ const avatars = makeAvatars({
   },
 });
 
+// --- You are Bigfoot: you can be him after you killed him
+giant = makeGiant({
+  player, head, me, fetch: (...args) => crowd.fetch(...args),
+  changes(on) {
+    for (const grip of grips) { letGo(grip, true); grip.userData.strong = 1; }
+    if (!on) return;
+    weapons.choose(null);
+    me.glove(false);
+    me.limbs?.reset();
+    me.open(null);
+    online.limbs();
+    sound.play('roar', headAt, 1.2, 0.85);
+    for (const grip of grips) buzz(grip, 1, 500);
+    hint.say('You are Bigfoot! Grab somebody and throw him', 7);
+  },
+});
+/** How far the fingers of a hand are closed. */
+const squeezes = (grip) => ({ all: grip?.userData.holding || grip?.userData.prey ? 0.62 : 0.12 + 0.88 * (grip?.userData.gamepad?.buttons?.[1]?.value ?? 0), index: grip?.userData.gamepad?.buttons?.[0]?.value ?? 0, fingers: grip?.userData.isHand && !grip.userData.holding && !grip.userData.prey ? grip.userData.fingers : null });
+/** Bigfoot is dead, and you had a part in it: from now on you can be him. */
+function youKilledHim(one) {
+  if (!one.yours || !avatars.unlock()) return;
+  menu.change(AVATAR, avatars.items());
+  hint.say('You killed Bigfoot! Now you can be him: menu, Avatar', 9);
+  for (const grip of grips) buzz(grip, 1, 400);
+}
+
 // --- Losing an arm or a leg, and growing it back
 const flies = new THREE.Vector3();
 /** You lose a part of an arm or a leg. `cut` is where, from 0 (at your body) to 1, and `from` where it came from. */
 function loseLimb(limb, cut, from) {
-  if (health.knockedOut || !me.limbs) return false;
+  if (health.knockedOut || !me.limbs || giant.on) return false;
   flies.set(headAt.x - from.x, 0, headAt.z - from.z).setLength(1.4).setY(2);
   if (!me.limbs.lose(limb, THREE.MathUtils.clamp(cut, 0.14, 0.86), flies.clone())) return false;
   if (limb.startsWith('arm')) { const grip = gripOf(limb === 'arm_l' ? 'left' : 'right'); if (grip) { letGo(grip, true); grip.userData.lost = true; } }
@@ -466,6 +623,27 @@ function loseLimb(limb, cut, from) {
   online.limbs();
   return true;
 }
+const shoulder = new THREE.Vector3();
+/** Bigfoot tears your arm off, the one that is nearest to his fist. `from` is where that is. */
+function ripYou(from) {
+  const far = (limb) => me.limbs.endOf(limb, shoulder, null, 0.4).distanceTo(from);
+  const limb = ['arm_l', 'arm_r'].filter((one) => me.limbs?.has(one)).sort((a, b) => far(a) - far(b))[0];
+  if (!limb || !loseLimb(limb, 0.17, from)) return;
+  sound.play('rip', from, 1.3, 0.9);
+  sound.play('crunch', from, 1);
+  blood.spray(shoulder.copy(from).lerp(headAt, 0.5).clone(), new THREE.Vector3().subVectors(from, headAt).normalize(), new THREE.Vector3(0, 1, 0), 1, 'sever');
+  health.hit(Math.min(16, Math.max(health.health - 12, 0)), hitFrom.set(0, -0.3, -0.5));
+  maps.cheer(0.9, 'ooh');
+}
+torn.by = (at) => { // whoever is just doing that, close to it
+  for (const one of crowd.people) {
+    if (one.person.name !== 'Bigfoot' || one.action !== 'Rip' || !one.flesh) continue;
+    const { hand_l: bone, middle_02_l: finger } = one.flesh.bones, palm = (target) => target.setFromMatrixPosition(bone.matrixWorld).lerp(shoulder.setFromMatrixPosition(finger.matrixWorld), 0.8);
+    if (palm(dropAt).distanceTo(at) < 3.2) return { bone, palm };
+  }
+  return null;
+};
+
 /** How far the trigger of a hand is pulled. A real hand pinches. */
 const triggerOf = (grip) => (grip?.userData.isHand ? (realHands.of(grip.userData.side)?.pinching ? 1 : 0) : grip?.userData.gamepad?.buttons[0]?.value ?? 0);
 let growingFor = 0;
@@ -558,6 +736,7 @@ const realHands = makeRealHands({
 
 /** The weapon you had disappears, and the new one appears in the same hand. Picking what you already hold puts it away. */
 function pickWeapon({ key, name }) {
+  if (giant.on) return 'Bigfoot fights with his fists';
   if (key === 'gloves') { // on both hands
     const on = !me.gloved;
     if (on) weapons.choose(null);
@@ -603,7 +782,7 @@ function pickEnemy({ person, name }) {
 function attack(tryOn) {
   for (const target of [...crowd.players, ...crowd.people, ...crowd.bodies]) {
     const power = tryOn(target);
-    if (power > 0) { maps.cheer(0.12 + 0.4 * power); return power; }
+    if (power > 0) { target.yours = true; maps.cheer(0.12 + 0.4 * power); return power; }
   }
   return 0;
 }
@@ -614,6 +793,17 @@ function dropped(at, hard, kind) {
   sound.play(wood ? 'haft' : heavy ? 'clang' : 'clash', at, (0.25 + 0.55 * hard) * (heavy ? 1.1 : 0.7), heavy ? 0.7 : 1.15);
   if (heavy) { sound.play('thud', at, 0.4 + 0.6 * hard, 0.8); if (hard > 0.4) sparks.dust(at.x, at.z, 0.25 + 0.08 * Math.min(kind.mass, 8)); shake(Math.min(kind.mass / 20, 0.6) * hard, at); }
 }
+const inFrom = new THREE.Vector3(), inTo = new THREE.Vector3();
+/** Whether a weapon that just appeared in your hand is inside somebody. Then it can't do anything yet, and it stays clean. */
+function comesInside(weapon) {
+  weapon.line(inFrom, inTo);
+  for (const one of [...crowd.people, ...crowd.bodies, ...crowd.players]) {
+    touched.length = 0;
+    one.contacts?.(inFrom, inTo, 0.02, touched);
+    if (touched.length) return true;
+  }
+  return false;
+}
 const touched = [], looking_ = new THREE.Vector3();
 let beats = 0, breaths = 0;
 function fight(seconds) {
@@ -621,6 +811,7 @@ function fight(seconds) {
 
   for (const weapon of weapons.all) {
     weapon.landed ??= dropped;
+    if (weapon.fresh > 0 && comesInside(weapon)) weapon.fresh = 0.12;
     if (weapon.saw) { // the trigger of a hand that holds it
       weapon.running = !menu.open && weapon.hands.some(({ hand: grip }) => (grip.userData.gamepad?.buttons[0]?.value ?? 0) > 0.4 || grip.userData.isHand);
       for (const { hand: grip } of weapon.hands) if (weapon.throttle > 0.3) buzz(grip, 0.25 + 0.2 * weapon.throttle, 30);
@@ -633,7 +824,7 @@ function fight(seconds) {
         const power = attack((target) => target.pierce(weapon));
         if (power > 0) for (const { hand: grip } of weapon.hands) buzz(grip, 0.5 + 0.5 * power, 110);
       }
-    } else if (weapon.dangerous && weapon.cooling <= 0) {
+    } else if (weapon.dangerous && weapon.cooling <= 0 && !(weapon.fresh > 0)) {
       const power = attack((target) => target.hitWith(weapon.path, weapon));
       if (power > 0) {
         weapon.cooling = weapon.goesOn ? 0 : weapon.wait; // a hard swing goes on through whatever comes next
@@ -644,11 +835,11 @@ function fight(seconds) {
       }
     }
     // Every touch of a sharp blade leaves a cut
-    if (weapon.hands.length && !weapon.leaving && !weapon.blunt) {
+    if (weapon.hands.length && !weapon.leaving && !weapon.blunt && !(weapon.fresh > 0)) {
       for (const one of [...crowd.people, ...crowd.players, ...crowd.bodies]) if (one.touch(weapon)) { weapon.dripping = Math.max(weapon.dripping, 2); for (const { hand: grip } of weapon.hands) buzz(grip, 0.3, 40); }
     }
     // A sharp blade on his throat: draw it across, and it opens.
-    if (weapon.hands.length && !weapon.stuck && !weapon.blunt && weapon.slice > 0.3) {
+    if (weapon.hands.length && !weapon.stuck && !weapon.blunt && weapon.slice > 0.3 && !(weapon.fresh > 0)) {
       for (const person of [...crowd.people, ...crowd.players]) {
         const touch = person.draw(weapon.path, weapon, seconds);
         if (touch > 0) for (const { hand: grip } of weapon.hands) if (touch === 1 || Math.random() < seconds * 20) buzz(grip, touch === 1 ? 1 : touch, touch === 1 ? 180 : 30);
@@ -682,7 +873,7 @@ function fight(seconds) {
   if (foot) {
     for (const target of [...crowd.players, ...crowd.people, ...crowd.bodies]) {
       if (foot.met.has(target)) continue;
-      const power = target.kickWith(foot.path);
+      const power = giant.on ? target.bash(foot.path, 0.20, 85) : target.kickWith(foot.path);
       if (!power) continue;
       foot.met.add(target);
       for (const grip of grips) buzz(grip, 0.4 + 0.5 * power, 90);
@@ -705,7 +896,7 @@ function fight(seconds) {
     // holding something that bleeds makes your hand red
     if (hand.grip.userData.holding && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
     if (!hand.isFist || hand.cooling > 0) continue;
-    const power = attack((target) => target.punchWith(hand.path, me.gloved));
+    const power = attack((target) => (giant.on ? target.bash(hand.path, 0.17, 60) : target.punchWith(hand.path, me.gloved)));
     if (power > 0) {
       hand.cooling = 0.24;
       me.stain(hand.side, 'fist', 0.45 * power);
@@ -816,7 +1007,7 @@ function walk(seconds) {
     // Walk the way you are looking, staying flat even when you look up or down.
     facing.setFromQuaternion(head.getWorldQuaternion(turn));
     looking.set(stick.x, 0, stick.y).normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, facing.y)
-      .multiplyScalar(soften(amount) * (stick.trigger && !menu.open && !guns.inHand(gripOf('left')) ? RUN_SPEED : WALK_SPEED) * legSpeed());
+      .multiplyScalar(soften(amount) * (stick.trigger && !menu.open && !guns.inHand(gripOf('left')) ? RUN_SPEED : WALK_SPEED) * legSpeed() * (giant.on ? 1.35 : 1));
   }
   // You speed up and stop smoothly, but quickly.
   pace.lerp(looking, 1 - Math.exp(-seconds * (looking.lengthSq() >= pace.lengthSq() ? SPEED_UP : SLOW_DOWN)));
@@ -899,15 +1090,17 @@ renderer.setAnimationLoop((time) => {
   last = time;
   if (renderer.xr.isPresenting) {
     realHands.update(seconds);
+    giant.grow(seconds, true);
     turnAround(seconds);
-    if (!fly(seconds)) { walk(seconds); sink(seconds); }
+    if (!fly(seconds)) { if (!pullAlong(seconds)) walk(seconds); sink(seconds); }
     kick();
     player.updateMatrixWorld(true);
   }
-  holdOn(time / 1000);
+  holdOn(time / 1000, seconds);
   weapons.update(seconds);
   for (const hand of hands) hand.update(seconds);
   me.update(seconds, renderer.xr.isPresenting);
+  giant.update(seconds, headAt, squeezes);
   growLimbs(seconds);
   aimHands();
   showReach();
@@ -975,6 +1168,7 @@ enter.addEventListener('click', async () => {
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     session.addEventListener('end', () => {
+      giant.grow(0, false);
       online.leave();
       for (const grip of grips) letGo(grip, true);
       weapons.choose(null);

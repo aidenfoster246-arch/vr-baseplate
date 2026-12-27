@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=22';
-import { makeAnimal } from './animals.js?v=22';
-import { makeEnemy } from './enemy.js?v=22';
-import { PEOPLE } from './people.js?v=22';
-import { dress } from './avatar.js?v=22';
-import { getReady, isSending, sendPictures } from './smooth.js?v=22';
+import { countModels } from './gashes.js?v=23';
+import { makeAnimal } from './animals.js?v=23';
+import { makeEnemy } from './enemy.js?v=23';
+import { PEOPLE } from './people.js?v=23';
+import { dress } from './avatar.js?v=23';
+import { getReady, isSending, sendPictures } from './smooth.js?v=23';
 
 // Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -262,11 +262,13 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     },
   };
 
-  /** Moves somebody on. If something is really wrong with him, only he disappears, and the game goes on. */
+  /** Moves somebody on. If something goes wrong with him he is mended, and only when that doesn't help he disappears. The game goes on. */
   function move(one, ...how) {
-    try { one.update(...how); } catch (error) {
-      console.error('He is broken, so he goes away.', error);
-      broken.push(one);
+    try { one.update(...how); one.failed = 0; } catch (error) {
+      one.failed = (one.failed ?? 0) + 1;
+      if (one.failed === 1) console.error('Something went wrong with him.', error);
+      one.mend?.();
+      if (one.failed > 40) broken.push(one); // he can't be helped
     }
   }
 

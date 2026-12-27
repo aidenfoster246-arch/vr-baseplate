@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { handFrame } from './realhands.js?v=22';
-import { TABLE } from './weapons.js?v=22';
-import { reach } from './solids.js?v=22';
+import { handFrame } from './realhands.js?v=23';
+import { TABLE } from './weapons.js?v=23';
+import { reach } from './solids.js?v=23';
 
 // The Glock 19 and the boxing gloves. Everything is in metres and seconds. Seen from the gun, X is where it points, Y is up and Z is right.
 const ROUNDS = 15;
@@ -109,6 +109,7 @@ export function makeGuns({ scene, weapons, targets, sound, sparks, buzz, fired =
     for (const { target, far } of hits) {
       if (far > stops || power < 0.4) break;
       target.shootAt(start, way, FAR, true, power);
+      target.yours = true;
       power -= 0.35;                                                                   // it goes on into whoever stands behind him
     }
     if (power > 0.6 && stops < FAR) {

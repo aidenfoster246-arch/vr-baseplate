@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=22';
-import { makeNet } from './net.js?v=22';
-import { ANYONE, PEOPLE } from './people.js?v=22';
-import { KINDS } from './weapons.js?v=22';
-import { WEARS } from './avatar.js?v=22';
+import { JOINTS } from './body.js?v=23';
+import { makeNet } from './net.js?v=23';
+import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=23';
+import { KINDS } from './weapons.js?v=23';
+import { WEARS } from './avatar.js?v=23';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -87,7 +87,7 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message in your menu, `changed` is called when
  * the page of the menu has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, map = null }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null }) {
   let mapTurn = 0;             // how often somebody chose another map in this room: the last choice counts
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
@@ -205,21 +205,21 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     changed();
   }
 
-  const nameOf = (other) => PEOPLE[other.look].name;
+  const nameOf = (other) => LOOKS[other.look].name;
 
   function gotInfo(id, info) {
     const other = others.get(id);
     if (!other) return;
     const before = `${other.look} ${other.talks}`;
-    if (PEOPLE[info.look]) other.look = info.look;
+    if (LOOKS[info.look]) other.look = info.look;
     other.wear = WEARS.some((one) => one.key === info.wear) ? info.wear : 'none';
     if (Array.isArray(info.limbs)) other.lost = info.limbs.slice(0, 8);
     other.talks = !!info.mic;
     // everybody in a room is on the same map
     if (map && typeof info.map === 'string' && isNumber(info.turn) && (info.turn > mapTurn || (info.turn === mapTurn && info.map !== map.now && id < net.me))) { mapTurn = Math.min(info.turn, 9999); map.go(info.map); }
     other.alive = info.alive !== false;
-    const size = isNumber(info.size) ? THREE.MathUtils.clamp(info.size, 0.75, 1.25) : 1;
-    if (other.look === look && !chosen && net.me > id) { // two of you look the same: one of you becomes somebody else
+    const size = other.look === GIANT ? 1 : isNumber(info.size) ? THREE.MathUtils.clamp(info.size, 0.75, 1.25) : 1;
+    if (other.look === look && look !== GIANT && !chosen && net.me > id) { // two of you look the same: one of you becomes somebody else
       const taken = new Set(here().map((one) => one.look));
       const free = PEOPLE.map((_, i) => i).filter((i) => !taken.has(i));
       look = free[Math.floor(Math.random() * free.length)];
@@ -238,7 +238,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     other.shown = `${other.look} ${other.wear} ${body}`;
     const thing = other.thing = { id: body, owner: other.id, enemy: null, queue: [], out: [], log: [], track: new Track() };
     other.label.draw(nameOf(other), other.talks);
-    crowd.fetch(PEOPLE[other.look], size, true, (avatar) => {
+    crowd.fetch(LOOKS[other.look], other.look === GIANT ? undefined : size, true, (avatar) => {
       if (other.thing !== thing || others.get(other.id) !== other) return void avatar.remove();
       avatar.appear(v1.set(0, 0, -60), 0, 0.001);
       avatar.shareWith(sharing(thing));
@@ -387,11 +387,14 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       const key = what && Object.values(what).join();
       if (key === told[i]) return;
       told[i] = key;
-      net.send(what ? { t: 'hold', h: i, ...what, at: pack(hold.at) } : { t: 'drop', h: i });
+      net.send(what ? { t: 'hold', h: i, ...what, s: grips[i]?.userData.side === 'left' ? 0 : 1, at: pack(hold.at) } : { t: 'drop', h: i });
     });
   }
 
-  function gotHold(from, { h, e, b, g, k, at }) {
+  /** The hand of another player, for what he holds: it turns along with his hand. */
+  const handOf = (other, side) => ({ userData: other, getWorldQuaternion: (target) => target.copy(other.avatar?.seen.hands[side].turn ?? target.identity()) });
+
+  function gotHold(from, { h, e, b, g, k, s, at }) {
     const other = others.get(from);
     if (!other || !Number.isInteger(h) || h < 0 || h > 3) return;
     other.holds.get(h)?.letGo();
@@ -402,7 +405,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     try { where = unpack(at); } catch { return; }
     if (!where?.isVector3) return;
     other.spots[h].copy(where);
-    const hold = thing.enemy.heldFromAfar({ bone: typeof b === 'string' ? b : null, tag: Number.isInteger(g) ? g : null, blade: !!k }, where);
+    const hold = thing.enemy.heldFromAfar({ bone: typeof b === 'string' ? b : null, tag: Number.isInteger(g) ? g : null, blade: !!k }, where, handOf(other, s ? 'r' : 'l'));
     if (hold) other.holds.set(h, hold);
   }
 
@@ -618,6 +621,10 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       try { at = what.f ? unpack(what.f) : null; speed = what.v ? unpack(what.v) : null; } catch { return; }
       if (at?.isVector3 && alive && at.distanceTo(head.getWorldPosition(new THREE.Vector3())) < 9) carry(at);
       else if (speed?.isVector3) carry(null, speed);
+    } else if (what.t === 'rip') { // and he tears your arm off
+      let at = null;
+      try { at = unpack(what.f); } catch { return; }
+      if (at?.isVector3 && alive && at.distanceTo(head.getWorldPosition(new THREE.Vector3())) < 9) rip?.(at);
     } else if (what.t === 'sink' || what.t === 'gone') {
       const thing = things.get(what.e);
       if (!thing || thing.owner !== id) return;
@@ -739,7 +746,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
         changed();
         return null;
       }
-      case 'code': return net.room?.code ? `Your code: ${net.room.code}` : 'You look like the ' + PEOPLE[look].name;
+      case 'code': return net.room?.code ? `Your code: ${net.room.code}` : 'You look like ' + (look === GIANT ? '' : 'the ') + LOOKS[look].name;
       case 'leave': net.leave(); leaveOthers(); changed(); return 'You play alone now';
       default: return null;
     }
@@ -760,7 +767,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     get typing() { return typing; },
     get inRoom() { return !!net.room; },
     get alive() { return alive; },
-    get look() { return PEOPLE[look]; },
+    get look() { return LOOKS[look]; },
     get wear() { return wear; },
     /** You are somebody else now. */
     /** You chose another map: the others come along. */
@@ -773,9 +780,9 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     fired(from, way) { if (net.room && others.size) net.send({ t: 'bang', f: pack(from), w: pack(way) }); },
     setMic(stream) { net.setMic(stream); changed(); },
     /** Everybody an enemy can go after: you and the other players. */
-    targets(headAt, hit, guards, carry = null, moves = null) {
+    targets(headAt, hit, guards, carry = null, moves = null, more = {}) {
       all.length = 0;
-      if (!health.knockedOut && alive) all.push(self ??= { at: headAt, zone: me.zone, hit, guards, carry, moves, alive: () => !health.knockedOut });
+      if (!health.knockedOut && alive) all.push(self ??= { at: headAt, zone: me.zone, hit, guards, carry, moves, alive: () => !health.knockedOut, ...more });
       for (const other of others.values()) {
         if (!other.alive || !other.avatar?.seen.fresh) continue;
         other.target ??= { at: other.eyes, zone: (name, target) => other.avatar?.zone(name, target) ?? null, hit: (damage, zone, from, throws = 0) => net.sendTo(other.id, { t: 'punch', d: short(damage), z: zone, f: pack(from), k: short(throws) }), guards: () => guardsOf(other) };
@@ -785,6 +792,9 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
           other.carriedAt = clock;
           net.sendTo(other.id, at ? { t: 'carry', f: pack(at) } : { t: 'carry', v: pack(speed) });
         };
+        other.target.big ??= () => other.look === GIANT;
+        other.target.rip ??= (at) => net.sendTo(other.id, { t: 'rip', f: pack(at) });
+        other.target.arms ??= () => (other.lost ? [0, 1].filter((i) => !other.lost[i * 2]).length : 2);
         all.push(other.target);
       }
       return all;

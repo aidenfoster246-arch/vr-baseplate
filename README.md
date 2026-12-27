@@ -26,7 +26,7 @@ Open that link in your headset's browser and press **Enter VR**.
   - You see each other's whole body, with your real head and hands. You can hit, stab and cut each other. When you die, your body stays there and you wake up somewhere else.
   - Everybody can pick enemies, and everybody can fight, grab and cut the same ones. They go after whoever is nearest. With more players, fewer enemies fit in.
   - To talk, press **Turn on microphone** on the start page before you enter VR. In a room with a code your voice is on, in a public room it is off until you turn it on. On the online page you can turn off all voices, or only one player's.
-  - You can't grab a living player.
+  - You can't grab a living player, unless you are Bigfoot.
 - **Bats, maces and hammers:** a good hit on somebody's head knocks him out for a few seconds. A good hit on his leg takes it away from under him, and he limps after that. Hit his chest again and again, and it slowly opens: first you see his ribs, and in the end his lungs and his beating heart. He loses a lot of blood by then. It can happen to you too.
 - **Weight:** every weapon has its own. A heavy one follows your hand slowly, hangs down, swings on when you stop, and hits harder. Two hands make it a lot easier.
 - **Glock 19:** the trigger shoots, and it points where your controller points. It holds 15 rounds. A or B reloads (Y in your left hand). A bullet in the head kills, others go in small and come out bigger, and can go on into whoever stands behind. You can hold it with two hands for less recoil.
@@ -35,9 +35,11 @@ Open that link in your headset's browser and press **Enter VR**.
 - **Chainsaw:** hold it and pull the trigger. It cuts whatever it touches, without swinging. With your own hands it runs as long as you hold it.
 - **Chain mace:** get the ball swinging first, then let it hit.
 - **Grab:** squeeze the grip button. You can take your weapon by any part, also by the blade, and most weapons with both hands. You can also grab an enemy anywhere: his arm, throat, foot, even one finger. Letting go drops or throws it.
-- **Picking an enemy up:** grab him and lift. He gets light, can only kick, and can't punch as long as you hold him.
+- **Picking an enemy up:** grab him and lift. He is heavy: he follows your hand a bit later, and with two hands it goes easier. He kicks, tries to get away, and can't punch as long as you hold him. Pull him by his hand, and he stumbles along with you.
 - **Breaking bones:** hold an arm or a leg on both sides of the elbow or knee, and bend it the wrong way. The rumble gets stronger just before it breaks. A broken arm hangs down and can't punch, and with a broken leg he has to crawl. For his spine, hold his hips and his chest and push them together. His neck breaks when you hold his chest and twist his head far back.
 - **Throwing an enemy:** grab him, swing him and let go. He lies there for a while, may try to get up too early, and then slowly gets to his feet. That takes 10 seconds or more. Hit him or grab him while he gets up, and he goes down again.
+- **Holding a part of somebody:** a head, an arm or an organ stays in your hand just the way you took it, and turns along with your hand.
+- **The table:** squeeze at its edge to hold on to it. Pull or push, and you move.
 - **Fist:** squeeze with nothing near your hand.
 - **Without controllers:** put your controllers down and the game shows your own hands, with every finger. You can switch at any moment. Hand tracking has to be on in the settings of your headset.
   - Make a fist to grab a weapon or an enemy, and open your hand to let go or throw. A fist also punches. You can take small things between your thumb and finger. Something that lies further away gets a green ring when you reach out to it: make a fist, and it flies into your hand.
@@ -47,14 +49,15 @@ Open that link in your headset's browser and press **Enter VR**.
   - Keep your hands where the headset can see them. Very quick swings are harder for it to follow than with controllers.
 - **Bigfoot:** a boss of 4 metres, on the enemy page of the menu. He runs at you as soon as he sees you. He punches, swings, kicks and stamps, picks you up and throws you away, and throws rocks when you stay far away.
   - His head is much too high, so hit his legs. After enough hits one of them gives way, and he comes down on his hands for a few seconds: then hit his head.
-  - When he holds you, hurt his hand or his face, and he drops you. A heavy weapon in his way can stop his fists, but not his feet.
+  - When he holds you, he tears one of your arms off, and then he throws you. Hold a trigger to grow it back. Hurt his hand or his face first, and he drops you. A heavy weapon in his way can stop his fists, but not his feet.
+- **Being Bigfoot:** when you have killed him, you can be him: menu, Avatar. You are 4 metres tall, and the world looks small. You don't use weapons: you punch, kick, and pick up anybody with one hand, also other players, and throw them away. Everything hurts you much less.
 - **The Minotaur:** a boss, on the enemy page of the menu. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
   - Dodge, or hold your weapon in the way of his axe. A heavy weapon in two hands stops it. A light one in one hand only takes some of the force out of it.
   - Good blocks and hard hits cost him his balance. While he reels, his head comes down and everything hurts him more.
   - Below about half of his health he gets angry and faster. One stab in the heart is not enough for him, and his head only comes off when he is nearly finished.
   - He drops his axes when he dies, or when you cut off his hand. You can pick them up.
 - **Kick:** press the right thumbstick in. You kick as high as you look: at his legs to trip him, at his body to send him back, or at his head. Kick him again while he stumbles and he falls. A kick in his face while he lies there knocks him out for a while.
-- **Weapons are solid:** they stop at a body and clash with the Minotaur's axes and with the weapons of other players, with sparks. A blade only cuts when its edge goes first. Your wrist helps a bit in a quick swing, but the back of a katana only smacks. An open hand can push enemies away.
+- **Weapons are solid:** they stop at the ground, the table, walls, cars and bodies, and clash with the Minotaur's axes and with the weapons of other players, with sparks. A blade only cuts when its edge goes first. Your wrist helps a bit in a quick swing, but the back of a katana only smacks. An open hand can push enemies away.
 - **Axes** can get stuck in him. Pull hard to get them out. A slow pull drags him along.
 - **Deadly places:** a stab in the brain kills at once, a stab in the heart within a few seconds. Hits on the head count about double, hits on arms and legs about half.
 - **Choking:** grab him by the throat and hold on. He grabs at his neck, passes out after about 5 seconds, and dies if you don't let go. With two hands it goes faster.

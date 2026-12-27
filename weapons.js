@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { around, hits, keepOut } from './solids.js?v=22';
+import { around, hits, keepOut } from './solids.js?v=23';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=22';
-import { Rope } from './rope.js?v=22';
+import { makeCoat } from './blood.js?v=23';
+import { Rope } from './rope.js?v=23';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it
@@ -320,6 +320,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     hand.getWorldQuaternion(thing.quaternion).multiply(POINTING);
     hold(hand, 0, true);
     settling = 1;
+    weapon.fresh = 0.3;
   }
 
   /** It disappears, wherever it is. */
@@ -473,7 +474,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
       weighs.going.multiplyScalar(1 / (1 + brakeAt * step)).addScaledVector(gap, pullAt * step / (1 + brakeAt * step));
       weighs.at.addScaledVector(weighs.going, step);
     }
-    if (meets && !weapon.stuck && weapon.passing <= 0) lean(seconds, first);
+    if (meets && !weapon.stuck && weapon.passing <= 0 && !(weapon.fresh > 0)) lean(seconds, first);
     weapon.pushes.subVectors(handAt, weighs.at).applyQuaternion(player.quaternion);
     // back to how it lies in the hand
     turn.copy(hand.quaternion).invert();
@@ -527,12 +528,20 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     // how fast its end goes right now, which is newer than what the path knows
     weapon.swing.crossVectors(weighs.turning, long.set(0, high - first.at, 0).applyQuaternion(weighs.turn)).add(weighs.going).applyQuaternion(player.quaternion);
     const on = (x, y, target) => target.set(x * Math.cos(rolls), y - first.at, -x * Math.sin(rolls)).applyQuaternion(weighs.turn).add(weighs.at).applyMatrix4(player.matrixWorld);
-    for (let round = 0; round < 2; round++) {
+    let hardWall = false;
+    for (let round = 0; round < 3; round++) {
+      if (round === 2 && !hardWall) return;
       contacts.length = 0;
       meets(weapon, on(0, Math.max(first.at + 0.06, low + 0.1), one), on(0, high - 0.02, two), 0.012, contacts, 0);
       if (!kind.chain && Math.abs(hurts[0][0] + hurts[1][0]) + Math.abs(hurts[0][0] - hurts[1][0]) > 0.05) meets(weapon, on(...hurts[0], one), on(...hurts[1], two), kind.fat ?? 0.006, contacts, 1);
       if (!contacts.length) return;
       contacts.sort((a, b) => b.deep - a.deep);
+      if (round === 2) { // the ground, the table or a wall doesn't give way at all: what is still in it comes out
+        const deepest = contacts.find((contact) => contact.ground);
+        if (deepest) weighs.at.addScaledVector(out_.copy(deepest.out).applyQuaternion(back), Math.min(deepest.deep, 0.5));
+        return;
+      }
+      hardWall ||= contacts.some((contact) => contact.ground);
       for (const contact of contacts.slice(0, 3)) {
         arm.copy(contact.at);
         player.worldToLocal(arm).sub(weighs.at);
@@ -662,6 +671,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     cooling: 0,       // seconds until it can hurt again
     dripping: 0,      // seconds it still drips
     passing: 0,       // seconds it still goes on through what it just cut
+    fresh: 0,         // more than 0: it just appeared, so it doesn't hurt anybody yet and stays clean
     leans: 0,         // more than 0: it lies against something
     swing: new THREE.Vector3(),
     landed: null,     // called when it hits the ground: landed(place, how hard, kind)
@@ -696,6 +706,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     update(seconds) {
       if (seconds <= 0) return;
       weapon.cooling -= seconds;
+      weapon.fresh -= seconds;
       weapon.passing -= seconds;
       weapon.leans -= seconds;
       weapon.bounced -= seconds;

@@ -1,13 +1,15 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=22';
-import { nearby, solids } from './solids.js?v=22';
+import { TABLE } from './weapons.js?v=23';
+import { nearby, solids } from './solids.js?v=23';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;
-const STEP = 1 / 90;
+const STEP = 1 / 90;           // the numbers below are for steps of this long
+const SHORT = 1 / 100;         // no step is longer than this
 const ROUNDS = 7;              // how often the joints are pulled straight in every step
+const SLIPS = 0.55;            // your hand can be this far ahead of what it holds, not more
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), v5 = new THREE.Vector3();
-const m1 = new THREE.Matrix4();
+const m1 = new THREE.Matrix4(), turning = new THREE.Matrix3();
 const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion();
 
 /** The joints: name, bone it sits at, how thick he is there, and how heavy it is. */
@@ -36,7 +38,7 @@ export class Body {
     this.list = [];
     this.links = [];
     this.holds = [];          // { a, b, t, at, power }: a place on his body that follows a point in the room
-    this.left = 0;
+    this.dt = STEP;           // how long the last step was
     this.still = 0;
     this.light = 1;           // less than 1: he is easier to lift
     this.broken = {};         // 'l' and 'r' arms and legs that bend every way: { arm_l: true, leg_r: true }
@@ -47,6 +49,11 @@ export class Body {
     this.folded = false;      // his hands are at his own throat, so his elbows point down and to the front
     this.turns = Object.fromEntries(ORDER.map((name) => [name, new THREE.Quaternion()]));
     this.known = {};          // which of those were worked out before, so a limb can go on from there
+    this.q = 1;
+    this.quiet = 0;
+    const half = () => ({ weight: 0, speed: new THREE.Vector3(), middle: new THREE.Vector3(), spin: new THREE.Vector3(), turning: new THREE.Vector3(), heavy: new Float64Array(9) });
+    this.whole = [half()];
+    this.sides = [half(), half()];   // the upper and the lower half
     this.calm = 0;            // more than 0: somebody holds him, so he swings less
     for (const [name, bone, thick, weight] of JOINTS) {
       const home = new THREE.Vector3().setFromMatrixPosition(rest[bone]);
@@ -69,8 +76,11 @@ export class Body {
       }
       this.links.push({ a: P['elbow_' + s], b: P.chest, long: 0.21 * size, stiff: 0.6, least: 1, on: true, only: 'push' });
       this.links.push({ a: P['wrist_' + s], b: P.chest, long: 0.19 * size, stiff: 0.5, least: 1, on: true, only: 'push' });
+      // arms and legs lie against his body, not in it
+      for (const [a, b, far] of [['wrist', 'pelvis', 0.13], ['elbow', 'pelvis', 0.15], ['wrist', 'top', 0.13], ['knee', 'chest', 0.23], ['ankle', 'pelvis', 0.20]]) this.links.push({ a: P[`${a}_${s}`], b: P[b], long: far * size, stiff: 0.4, least: 1, on: true, only: 'push' });
     }
     this.links.push({ a: P.knee_l, b: P.knee_r, long: 0.15 * size, stiff: 0.5, least: 1, on: true, only: 'push' });
+    this.links.push({ a: P.wrist_l, b: P.wrist_r, long: 0.075 * size, stiff: 0.4, least: 1, on: true, only: 'push' });
     this.links.push({ a: P.ankle_l, b: P.ankle_r, long: 0.11 * size, stiff: 0.5, least: 1, on: true, only: 'push' });
     this.animTurn = {};
   }
@@ -97,9 +107,8 @@ export class Body {
     for (const p of this.list) {
       p.at.copy(p.goal);
       p.old.copy(p.goal);
-      if (before && seconds > 0) p.old.addScaledVector(v1.subVectors(p.goal, before[p.name] ?? p.goal).clampLength(0, 5 * seconds), -STEP / seconds);
+      if (before && seconds > 0) p.old.addScaledVector(v1.subVectors(p.goal, before[p.name] ?? p.goal).clampLength(0, 5 * seconds), -this.dt / seconds);
     }
-    this.left = 0;
     this.still = 0;
     this.known = {};
   }
@@ -109,13 +118,14 @@ export class Body {
     this.list.forEach((p, i) => {
       if (!p.on || i >= count) return;
       v1.fromArray(values, i * 3);
-      p.old.copy(v1).addScaledVector(v2.subVectors(v1, p.at).clampLength(0, 6 * seconds), -STEP / seconds);
+      p.old.copy(v1).addScaledVector(v2.subVectors(v1, p.at).clampLength(0, 6 * seconds), -this.dt / seconds);
       p.at.copy(v1);
     });
   }
 
   /** Pulls what somebody holds to his hand, and the rest along with it. */
-  nudge() {
+  nudge(seconds = STEP) {
+    for (const hold of this.holds) this.reach(hold, Math.min(seconds, 0.05));
     for (let round = 0; round < ROUNDS; round++) {
       for (const link of this.links) if (link.on) this.solve(link);
       for (const hold of this.holds) this.pullHold(hold);
@@ -136,7 +146,7 @@ export class Body {
   /** Gives a joint a push, in metres per second. */
   push(name, speed) {
     const p = this.points[name];
-    if (p?.on) p.old.addScaledVector(speed, -STEP);
+    if (p?.on) p.old.addScaledVector(speed, -this.dt);
     this.still = 0;
   }
 
@@ -144,52 +154,92 @@ export class Body {
    * Moves everything on. `muscle` (0 to 1) is how hard his joints pull towards the animation: 0 is a limp body.
    */
   update(seconds, muscle, floor = 0) {
-    this.left = Math.min(this.left + seconds, 0.05);
     nearby((this.points.pelvis ?? this.list[0]).at, 3, this.walls);
-    while (this.left >= STEP) {
-      this.left -= STEP;
-      this.step(muscle, floor);
-    }
+    // whole steps in every frame: with steps of a fixed length some frames get one more than others, and then he shakes
+    seconds = Math.min(seconds, 0.05);
+    const steps = Math.max(Math.ceil(seconds / SHORT - 0.01), 1);
+    for (let i = 0; i < steps; i++) this.step(muscle, floor, seconds / steps);
   }
 
-  step(muscle, floor) {
+  step(muscle, floor, dt = STEP) {
     let moving = 0, heavy = 0;
+    const quick = dt / this.dt, q = dt / STEP;
+    this.dt = dt;
+    this.q = q;
+    // How his whole body moves and turns. Arms and legs calm down compared to that, so he falls like anything else but doesn't flap around
+    const parts = this.halved ? this.sides : this.whole;
+    this.measure(parts);
+    const limp = muscle < 0.05, all = (muscle > 0.05 ? 0.965 - 0.030 * this.calm : this.quiet > 0.25 ? 0.80 : 0.998 - 0.008 * this.calm) ** q, own = (limp ? 0.965 - 0.045 * this.calm : 1 - 0.02 * this.calm) ** q;
     v4.set(0, 0, 0);
     for (const p of this.list) {
       if (!p.on) continue;
-      v1.subVectors(p.at, p.old).multiplyScalar((muscle > 0 ? 0.965 : 0.988) - 0.030 * this.calm).clampLength(0, 0.16);
+      const part = this.halved && p.low ? parts[1] : parts[0];
+      v2.subVectors(p.at, part.middle);
+      v5.crossVectors(part.turning, v2).add(part.speed);          // how it would move if he were stiff
+      v1.subVectors(p.at, p.old).sub(v5).multiplyScalar(own).add(v5).multiplyScalar(all * quick).clampLength(0, 0.16 * q);
       moving = Math.max(moving, v1.lengthSq());
-      p.away = (p.away ?? 9) + STEP;
+      p.away = (p.away ?? 9) + dt;
       p.old.copy(p.at);
       p.at.add(v1);
       const pull = muscle * p.strong * p.whole;
       if (this.inner) {
-        p.at.y -= GRAVITY * STEP * STEP * this.light;
+        p.at.y -= GRAVITY * dt * dt * this.light;
         heavy += 1 / p.loose;
-        if (pull > 0) { v1.subVectors(p.goal, p.at).multiplyScalar(pull * pull * 0.42); p.at.add(v1); v4.addScaledVector(v1, 1 / p.loose); }
+        if (pull > 0) { v1.subVectors(p.goal, p.at).multiplyScalar(1 - (1 - pull * pull * 0.42) ** q); p.at.add(v1); v4.addScaledVector(v1, 1 / p.loose); }
         continue;
       }
-      p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(pull * 1.4, 1)) * this.light;
-      if (pull > 0) p.at.lerp(p.goal, pull * pull * 0.42);
+      p.at.y -= GRAVITY * dt * dt * (1 - Math.min(pull * 1.4, 1)) * this.light;
+      if (pull > 0) p.at.lerp(p.goal, 1 - (1 - pull * pull * 0.42) ** q);
     }
     if (this.inner && heavy) for (const p of this.list) if (p.on) p.at.addScaledVector(v4, -1 / heavy); // every push has a push back
     if (muscle < 0.7) this.stiffen();
-    for (const hold of this.holds) if (hold.grip) this.steer(hold);
-    for (let round = 0; round < ROUNDS; round++) {
+    for (const hold of this.holds) { this.reach(hold, dt); if (hold.grip) this.steer(hold); }
+    const pulled = this.holds.length > 0;
+    if (pulled) for (const p of this.list) (p.free ??= new THREE.Vector3()).copy(p.at);
+    for (let round = 0; round < (pulled ? ROUNDS + 4 : ROUNDS); round++) {
       for (const link of this.links) if (link.on) this.solve(link);
       for (const hold of this.holds) this.pullHold(hold);
       this.bendRight();
       if (muscle < 0.7 && round % 2 === 0) this.limits();
       for (const p of this.list) if (p.on) this.collide(p, floor);
     }
-    this.still = moving < 0.0000012 ? this.still + STEP : 0;
+    // flesh gives way: a pull at his joints doesn't make them jump like a spring
+    if (pulled) for (const p of this.list) if (p.on) p.old.addScaledVector(v1.subVectors(p.at, p.free), 0.35);
+    this.still = moving < 0.0000016 * q * q ? this.still + dt : 0;
+    this.quiet = moving < 0.0000045 * q * q && parts.every((part) => !part.weight || part.middle.y < 0.36 * this.size) ? this.quiet + dt : 0; // nearly, and he lies down: then he settles
+  }
+
+  /** For each part: where its middle is, how fast that moves, and how it turns as a whole. (All per step.) */
+  measure(parts) {
+    for (const part of parts) { part.weight = 0; part.speed.set(0, 0, 0); part.middle.set(0, 0, 0); part.spin.set(0, 0, 0); part.turning.set(0, 0, 0); part.heavy.fill(0); }
+    const of = (p) => (this.halved && p.low ? parts[1] : parts[0]);
+    for (const p of this.list) {
+      if (!p.on) continue;
+      const part = of(p), m = 1 / p.loose;
+      part.weight += m;
+      part.speed.addScaledVector(v1.subVectors(p.at, p.old), m);
+      part.middle.addScaledVector(p.at, m);
+    }
+    for (const part of parts) if (part.weight) { part.speed.divideScalar(part.weight); part.middle.divideScalar(part.weight); }
+    for (const p of this.list) {
+      if (!p.on) continue;
+      const part = of(p), m = 1 / p.loose, { x, y, z } = v2.subVectors(p.at, part.middle), h = part.heavy;
+      part.spin.addScaledVector(v3.crossVectors(v2, v1.subVectors(p.at, p.old).sub(part.speed)), m);
+      h[0] += m * (y * y + z * z); h[1] -= m * x * y; h[2] -= m * x * z; h[4] += m * (x * x + z * z); h[5] -= m * y * z; h[8] += m * (x * x + y * y);
+    }
+    for (const part of parts) {
+      const h = part.heavy;
+      if (!part.weight) continue;
+      turning.set(h[0] + 0.01, h[1], h[2], h[1], h[4] + 0.01, h[5], h[2], h[5], h[8] + 0.01).invert();
+      part.turning.copy(part.spin).applyMatrix3(turning);
+    }
   }
 
   /** Joints of flesh and bone don't swing freely like a puppet's: they slow each other down. */
   stiffen() {
     for (const { a, b, only, on } of this.links) {
       if (!on || only) continue;
-      v1.subVectors(a.at, a.old).sub(b.at).add(b.old).multiplyScalar(0.018);
+      v1.subVectors(a.at, a.old).sub(b.at).add(b.old).multiplyScalar((0.035 + 0.05 * this.calm) * this.q);
       a.old.addScaledVector(v1, a.loose / (a.loose + b.loose));
       b.old.addScaledVector(v1, -b.loose / (a.loose + b.loose));
     }
@@ -203,6 +253,10 @@ export class Body {
     if (link.only === 'push') {
       want = link.long * link.least;
       if (now >= want) return;
+      const by = Math.min((want - now) * link.stiff, 0.010 * this.q) / now / (a.loose + b.loose); // it gives way softly
+      a.at.addScaledVector(v1, -by * a.loose);
+      b.at.addScaledVector(v1, by * b.loose);
+      return;
     } else if (link.least < 1) {
       if (now >= link.long * link.least && now <= link.long) return;
       want = now < link.long ? link.long * link.least : link.long;
@@ -219,15 +273,34 @@ export class Body {
   steer(hold) {
     for (const [p, offset, strength] of hold.grip.list) {
       if (!p.on) continue;
-      v1.copy(offset).applyQuaternion(hold.grip.turn).add(hold.at).sub(p.at).multiplyScalar(strength).clampLength(0, 0.012);
+      v1.copy(offset).applyQuaternion(hold.grip.turn).add(hold.soft).sub(p.at).multiplyScalar(1 - (1 - strength) ** this.q).clampLength(0, (hold.grip.firm ?? 0.012) * this.q);
       p.at.add(v1);
     }
+  }
+
+  /**
+   * He is heavy: what you hold doesn't jump to your hand, but comes along as fast as your arms can pull it. `soft` is where that place is
+   * now. `strength` is how hard you can pull there, and `sinks` how far his weight pulls your hands down when he hangs on them.
+   */
+  reach(hold, dt) {
+    if (!hold.soft) { hold.soft = new THREE.Vector3().lerpVectors(hold.a.at, hold.b.at, hold.t); hold.going = new THREE.Vector3(); }
+    v1.copy(hold.at);
+    v1.y -= hold.sinks ?? 0;
+    v1.sub(hold.soft);
+    if (hold.strength === undefined) { hold.soft.add(v1); return; }            // a blade: exactly where it is
+    const far = v1.length();
+    if (far > SLIPS) { hold.soft.addScaledVector(v1, 1 - SLIPS / far); v1.multiplyScalar(SLIPS / far); }
+    const slow = 0.030 + 0.030 / hold.strength, most = 45 * hold.strength;
+    v2.copy(v1).multiplyScalar(1 / (slow * slow)).addScaledVector(hold.going, -2 / slow).clampLength(0, most);
+    hold.going.addScaledVector(v2, dt).clampLength(0, 7);
+    hold.soft.addScaledVector(hold.going, dt);
+    hold.lag = hold.going.length() * 2.2 * slow;                              // it is always this far behind a hand that moves
   }
 
   /** How fast a joint moves right now. */
   speedOf(name) {
     const p = this.points[name];
-    return p.at.distanceTo(p.old) / STEP;
+    return p.at.distanceTo(p.old) / this.dt;
   }
 
   /** How far a held point is from the hand that holds it. */
@@ -239,7 +312,7 @@ export class Body {
   pullHold(hold) {
     const { a, b, t } = hold;
     v1.lerpVectors(a.at, b.at, t);
-    v2.subVectors(hold.at, v1).multiplyScalar(hold.power ?? 1);
+    v2.subVectors(hold.soft ?? hold.at, v1).multiplyScalar(hold.power ?? 1);
     const wa = (1 - t) * a.loose, wb = t * b.loose;
     const sum = (1 - t) * wa + t * wb || 1;
     a.at.addScaledVector(v2, wa / sum);
@@ -289,7 +362,7 @@ export class Body {
     const long = a.home.distanceTo(b.home), along = v1.dot(way) / long;
     const off = along < least ? least - along : along > most ? most - along : 0;
     if (!off) return;
-    const by = off * long * 0.28, sum = a.loose + b.loose;
+    const by = THREE.MathUtils.clamp(off * long * 0.28, -0.006 * this.q, 0.006 * this.q), sum = a.loose + b.loose;
     b.at.addScaledVector(way, by * b.loose / sum);
     a.at.addScaledVector(way, -by * a.loose / sum);
   }
@@ -307,7 +380,7 @@ export class Body {
     v2.subVectors(b.at, v1);
     const out = v2.dot(front) * side;
     if (out >= -0.004) return;
-    b.at.addScaledVector(front, -out * side * 0.22);
+    b.at.addScaledVector(front, Math.min(-out * 0.22, 0.0028 * this.q) * side); // quickly, but not in one jump
   }
 
   collide(p, floor) {
@@ -335,7 +408,7 @@ export class Body {
 
   /** Remembers how hard a joint runs into something. It counts once, until it has been away from it for a moment. */
   bump(p, axis, sign) {
-    const speed = (p.at[axis] - p.old[axis]) * sign / STEP;
+    const speed = (p.at[axis] - p.old[axis]) * sign / this.dt;
     if (speed > 1 && (p.away ?? 9) > 0.05 && this.bumps.length < 12) this.bumps.push({ name: p.name, speed, table: axis !== 'y' || p.at.y > TABLE.height * 0.7, way: new THREE.Vector3().setComponent('xyz'.indexOf(axis), sign) });
     p.away = 0;
   }
@@ -344,8 +417,10 @@ export class Body {
     this.bump(p, 'y', -1);
     p.at.y = height + p.thick;
     p.old.y = Math.min(p.old.y, p.at.y + 0.0004); // hardly any bounce
-    p.old.x += (p.at.x - p.old.x) * 0.22;           // it scrapes over the ground
-    p.old.z += (p.at.z - p.old.z) * 0.22;
+    // it scrapes over the ground, and when it is slow it stays where it is
+    const slides = Math.hypot(p.at.x - p.old.x, p.at.z - p.old.z) < 0.0032 * this.q ? 0.9 : 1 - 0.74 ** this.q;
+    p.old.x += (p.at.x - p.old.x) * slides;
+    p.old.z += (p.at.z - p.old.z) * slides;
   }
 
   /** A bone breaks: from there on he can't use it any more, and it bends every way. `part` is arm_l, arm_r, leg_l, leg_r or spine. */
@@ -365,12 +440,13 @@ export class Body {
   /** He is cut in half. `low` and `high` are the two ends in the rest pose, on the bones `lowBone` and `highBone`. */
   halve(low, high, lowBone, highBone) {
     const isLow = (name) => /pelvis|hip|knee|ankle|toes/.test(name);
+    for (const p of this.list) p.low = isLow(p.name);
     for (const link of this.links) if (isLow(link.a.name) !== isLow(link.b.name)) link.on = false;
     for (const [name, home, bone, tied] of [['waist_low', low, lowBone, ['pelvis', 'hip_l', 'hip_r']], ['waist_high', high, highBone, ['chest', 'neck', 'shoulder_l', 'shoulder_r']]]) {
       const end = home.clone().applyMatrix4(this.inverse(bone));
       const at = end.clone().applyMatrix4(this.bones[bone].matrixWorld);
       const near = this.points[tied[0]];
-      const point = { name, bone, home: home.clone(), end, at, old: at.clone().sub(near.at).add(near.old), goal: at.clone(), anim: at.clone(), thick: 0.11 * this.size, loose: 1 / 4, on: true, strong: 0, whole: 1 };
+      const point = { name, bone, home: home.clone(), end, at, old: at.clone().sub(near.at).add(near.old), goal: at.clone(), anim: at.clone(), thick: 0.11 * this.size, loose: 1 / 4, on: true, strong: 0, whole: 1, low: name === 'waist_low' };
       this.points[name] = point;
       this.list.push(point);
       for (const other of tied) this.links.push({ a: point, b: this.points[other], long: home.distanceTo(this.points[other].home), stiff: 1, least: 1, on: true });

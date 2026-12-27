@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makePersonLookReal } from './looks.js?v=22';
-import { PEOPLE } from './people.js?v=22';
-import { getReady, sendPictures } from './smooth.js?v=22';
+import { makePersonLookReal } from './looks.js?v=23';
+import { GIANT, LOOKS, PEOPLE } from './people.js?v=23';
+import { getReady, sendPictures } from './smooth.js?v=23';
 
 // Who you are: one of the 15 people, and what he wears. The hats and masks are unlocked with a code in the menu.
 // Everything is in metres, and everything is fitted in the rest pose of whoever wears it.
@@ -262,10 +262,11 @@ export function makeAvatars({ renderer, head, scene, changed, say }) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(SAVED)) ?? {}; } catch { /* nothing was saved */ }
   const open = new Set((Array.isArray(saved.open) ? saved.open : []).filter((key) => WEARS.some((one) => one.key === key && one.code)));
-  let look = Number.isInteger(saved.look) && PEOPLE[saved.look] ? saved.look : null;       // null: nobody was picked yet
+  let giant = saved.giant === true;                                                          // you killed Bigfoot, so you can be him
+  let look = Number.isInteger(saved.look) && LOOKS[saved.look] && (saved.look !== GIANT || giant) ? saved.look : null;       // null: nobody was picked yet
   let wear = open.has(saved.wear) ? saved.wear : 'none';
   let typed = '';
-  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ look, wear, open: [...open] })); } catch { /* it isn't kept */ } };
+  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ look, wear, open: [...open], giant })); } catch { /* it isn't kept */ } };
 
   // The small figure next to the menu, so you can see what you look like
   const stand = new THREE.Group();
@@ -282,10 +283,10 @@ export function makeAvatars({ renderer, head, scene, changed, say }) {
     shown = key;
     const mine = ++wanted;
     try {
-      const gltf = await dress(await loader.loadAsync(`./models/enemies/${PEOPLE[person].file}.glb`), wear);
+      const gltf = await dress(await loader.loadAsync(`./models/enemies/${LOOKS[person].file}.glb`), person === GIANT ? 'none' : wear);
       if (mine !== wanted) return;
       const { scene: model } = gltf;
-      makePersonLookReal(model, PEOPLE[person].grime * 0.5);
+      makePersonLookReal(model, LOOKS[person].grime * 0.5, person === GIANT);
       model.traverse((part) => { if (part.isMesh) { part.frustumCulled = false; part.castShadow = false; } });
       const bones = {};
       model.traverse((part) => { if (part.isBone) bones[part.name] = part; });
@@ -293,7 +294,7 @@ export function makeAvatars({ renderer, head, scene, changed, say }) {
         const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -side * 0.5), above = bones[name].parent.getWorldQuaternion(new THREE.Quaternion());
         bones[name].quaternion.premultiply(above.clone().invert().multiply(turn).multiply(above));
       }
-      model.scale.setScalar(0.235);
+      model.scale.setScalar(person === GIANT ? 0.118 : 0.235);
       await getReady(renderer, head, scene, model);
       if (mine !== wanted) return;
       if (figure) { turning.remove(figure); figure.traverse((part) => { if (part.isMesh) { part.geometry.dispose(); part.material.dispose(); part.skeleton?.dispose(); } }); }
@@ -321,8 +322,14 @@ export function makeAvatars({ renderer, head, scene, changed, say }) {
     items: () => [
       ...(open.size ? WEARS.filter((one) => one.key === 'none' || open.has(one.key)).map((one) => ({ key: 'wear', wear: one.key, name: one.name, note: one.note, plain: true, on: wear === one.key })) : []),
       ...PEOPLE.map((person, i) => ({ key: 'person', person: i, picture: i, name: person.name, on: look === i })),
+      giant ? { key: 'person', person: GIANT, picture: 16, name: 'Bigfoot', on: look === GIANT } : { key: 'locked', picture: 16, name: 'Kill him first' },
     ],
+    /** You killed Bigfoot. Returns whether that is new. */
+    unlock() { if (giant) return false; giant = true; save(); return true; },
+    get giant() { return look === GIANT; },
     picked(item) {
+      if (item.key === 'locked') return 'Kill Bigfoot, and you can be him';
+      if (item.key === 'wear' && look === GIANT) return 'That does not fit on Bigfoot';
       if (item.key === 'wear') { pick(look ?? 0, item.wear); return item.wear === 'none' ? 'Hat and mask off' : `You wear the ${item.name.toLowerCase()}`; }
       pick(item.person, wear);
       return `You are the ${item.name.toLowerCase()} now`;

@@ -61,7 +61,8 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
       grip.userData.bends = null;
       if (!data?.hand) return;
       grip.userData.gamepad = { buttons: hand.buttons, axes: hand.axes };
-      hand.closed = hand.pinching = hand.holds = hand.pulls = hand.seen = false;
+      hand.pinching = hand.holds = hand.pulls = hand.seen = false;
+      hand.closed = !!(grip.userData.holding || grip.userData.weapon); // the cameras lost it for a moment, but it still holds something
       hand.lost = 9;
     });
     grip.addEventListener('disconnected', () => {

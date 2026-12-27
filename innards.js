@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Piece } from './piece.js?v=22';
+import { Piece } from './piece.js?v=23';
 
 // What is inside: a spine that hangs on a torn off head, and organs that fall out of somebody who is torn in half. In metres.
 const GRAVITY = 9.8;
@@ -63,7 +63,7 @@ export class Spine {
     for (let s = 1; s <= steps; s++) {
       for (let i = 2; i < list.length; i++) {
         const p = list[i];
-        v1.subVectors(p.at, p.old).multiplyScalar(0.985).clampLength(0, 0.16);
+        v1.subVectors(p.at, p.old).multiplyScalar(0.968).clampLength(0, 0.16);
         p.old.copy(p.at);
         p.at.add(v1);
         p.at.y -= GRAVITY * STEP * STEP;
@@ -167,10 +167,10 @@ export function makeOrgan({ scene, model, name, place, speed, size, floorAt, tag
   piece.to = [1];
   // it is soft: when it lands it gets flat for a moment
   let squash = 0, going = 0, last = 0;
-  piece.wobble = (seconds) => {
-    const p = piece.points[0], now = (p.at.y - p.old.y) / STEP, hit = THREE.MathUtils.clamp((now - last) * 0.05, -0.3, 0.3);
+  piece.wobble = (seconds, held) => {
+    const p = piece.points[0], now = (p.at.y - p.old.y) / piece.dt, hit = THREE.MathUtils.clamp((now - last) * (held ? 0.012 : 0.05), -0.3, 0.3);
     last = now;
-    going += hit * 9 - squash * 420 * seconds - going * 7 * seconds;
+    going += hit * 9 - squash * 420 * seconds - going * (held ? 16 : 9) * seconds;
     squash = THREE.MathUtils.clamp(squash + going * seconds, -0.22, 0.30);
     mesh.scale.set(size * (1 + squash * 0.5), size * (1 + squash * 0.5), size * (1 + squash * 0.5)).setComponent(axis === 1 ? 2 : 1, size * (1 - squash));
   };

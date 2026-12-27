@@ -4,7 +4,7 @@ const MOST_PLAYERS = 6;        // in one room
 const PUBLIC_ROOMS = 6;
 const HELLO_EVERY = 2.5;       // seconds between two signs of life
 const GONE_AFTER = 9;          // seconds without any sign of life: he is gone
-const NAME = 'vrbaseplate-5';  // other games on the same server don't get in our way
+const NAME = 'vrbaseplate-6';  // other games on the same server don't get in our way
 
 // Only for trying things out on your own computer: ?server=localhost:9000
 const asked = new URLSearchParams(location.search).get('server');
