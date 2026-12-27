@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=10';
-import { makeCrowd } from './crowd.js?v=10';
-import { makeHands } from './hands.js?v=10';
-import { makeHealth } from './health.js?v=10';
-import { makeMe } from './me.js?v=10';
-import { PEOPLE } from './people.js?v=10';
-import { makeWatch } from './watch.js?v=10';
-import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=10';
-import { SUN, makeWorld } from './world.js?v=10';
+import { makeBlood } from './blood.js?v=11';
+import { makeCrowd } from './crowd.js?v=11';
+import { makeHands } from './hands.js?v=11';
+import { makeHealth } from './health.js?v=11';
+import { makeMe } from './me.js?v=11';
+import { PEOPLE } from './people.js?v=11';
+import { makeWatch } from './watch.js?v=11';
+import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=11';
+import { SUN, makeWorld } from './world.js?v=11';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -20,7 +20,6 @@ const STICK_DEAD_ZONE = 0.15;  // ignore tiny thumbstick drift
 const EDGE_DISTANCE = 0.3;    // stop this far from the edge
 const TABLE_GAP = 0.16;       // how close you can walk to the table
 const BODY_REACH = 0.07;      // how close your hand must be to an enemy to grab him
-const FIRST_WAIT = 12;        // seconds you get to choose a weapon on your watch before the first enemy comes
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.xr.enabled = true;
@@ -354,9 +353,9 @@ function fitWindow() {
 addEventListener('resize', fitWindow);
 fitWindow();
 
-/** While you look at the menu, the first enemy stands next to it and waits. */
+/** While you look at the menu, one of the enemies stands next to it. When the game starts he is gone. */
 function showEnemyAtMenu() {
-  crowd.stand(headAt.set(0, 1.7, 0), Math.PI - 0.5, 3.6, 1e9);
+  crowd.welcome(headAt.set(0, 1.7, 0), Math.PI - 0.5, 3.6);
 }
 showEnemyAtMenu();
 
@@ -395,7 +394,7 @@ enter.addEventListener('click', async () => {
     });
     await renderer.xr.setSession(session);
     menu.hidden = true;
-    crowd.stand(head.getWorldPosition(headAt), Math.PI, 8, FIRST_WAIT);
+    crowd.clear(); // you pick who you want to fight on your watch
     blood.warmUp();
     renderer.compile(scene, head); // get everything ready, also what is behind you
     health.reset();

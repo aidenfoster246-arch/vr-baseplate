@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=10';
-import { Body } from './body.js?v=10';
-import { FROM_BACK, FROM_BELLY, shiftAt, stepAt } from './getup.js?v=10';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=10';
-import { makePersonLookReal } from './looks.js?v=10';
-import { Piece } from './piece.js?v=10';
-import { flightHits, reachTo } from './reach.js?v=10';
-import { Soak } from './soak.js?v=10';
-import { TABLE, aroundTable, keepOffTable } from './weapons.js?v=10';
+import { makeWounds } from './blood.js?v=11';
+import { Body } from './body.js?v=11';
+import { FROM_BACK, FROM_BELLY, shiftAt, stepAt } from './getup.js?v=11';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=11';
+import { makePersonLookReal } from './looks.js?v=11';
+import { Piece } from './piece.js?v=11';
+import { flightHits, reachTo } from './reach.js?v=11';
+import { Soak } from './soak.js?v=11';
+import { TABLE, aroundTable, keepOffTable } from './weapons.js?v=11';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -1396,6 +1396,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood, floorSiz
   const enemy = {
     object: body, wounds, person, pieces, holds, soak, blades, catches, appear, update, hitWith, punchWith, keepOut, near, sever, wear, gone, ends,
     wait(seconds) { if (isUp()) { enter('waiting'); clock = -seconds; } },
+    hide(yes) { body.visible = shadow.visible = !yes; },
     /** Lets a dead body sink into the floor. Not while you hold it. */
     sink() { if (!enemy.held) sinking ||= 0.001; },
     get held() { return holds.length > 0 || pieces.some((piece) => piece.holds.length > 0); },
