@@ -12,10 +12,10 @@ const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Q
 /** The joints: name, bone it sits at, how thick he is there, and how heavy it is. */
 export const JOINTS = [
   ['pelvis', 'pelvis', 0.13, 5], ['chest', 'spine_03', 0.15, 5], ['neck', 'neck_01', 0.08, 2], ['top', 'head', 0.10, 2.2],
-  ['shoulder_l', 'upperarm_l', 0.08, 2.5], ['elbow_l', 'lowerarm_l', 0.05, 1.1], ['wrist_l', 'hand_l', 0.035, 0.7], ['fingers_l', 'middle_02_l', 0.022, 0.35],
-  ['shoulder_r', 'upperarm_r', 0.08, 2.5], ['elbow_r', 'lowerarm_r', 0.05, 1.1], ['wrist_r', 'hand_r', 0.035, 0.7], ['fingers_r', 'middle_02_r', 0.022, 0.35],
-  ['hip_l', 'thigh_l', 0.11, 3], ['knee_l', 'calf_l', 0.07, 1.8], ['ankle_l', 'foot_l', 0.05, 1.1], ['toes_l', 'ball_l', 0.03, 0.5],
-  ['hip_r', 'thigh_r', 0.11, 3], ['knee_r', 'calf_r', 0.07, 1.8], ['ankle_r', 'foot_r', 0.05, 1.1], ['toes_r', 'ball_r', 0.03, 0.5],
+  ['shoulder_l', 'upperarm_l', 0.08, 2.5], ['elbow_l', 'lowerarm_l', 0.05, 1.1], ['wrist_l', 'hand_l', 0.035, 0.7], ['fingers_l', 'middle_02_l', 0.022, 0.6],
+  ['shoulder_r', 'upperarm_r', 0.08, 2.5], ['elbow_r', 'lowerarm_r', 0.05, 1.1], ['wrist_r', 'hand_r', 0.035, 0.7], ['fingers_r', 'middle_02_r', 0.022, 0.6],
+  ['hip_l', 'thigh_l', 0.11, 3], ['knee_l', 'calf_l', 0.07, 1.8], ['ankle_l', 'foot_l', 0.05, 1.1], ['toes_l', 'ball_l', 0.03, 1.0],
+  ['hip_r', 'thigh_r', 0.11, 3], ['knee_r', 'calf_r', 0.07, 1.8], ['ankle_r', 'foot_r', 0.05, 1.1], ['toes_r', 'ball_r', 0.03, 1.0],
 ];
 /** Bones that follow two joints: bone, from, to, and the bone it hangs on. */
 const LIMBS = [
@@ -44,6 +44,8 @@ export class Body {
     this.bumps = [];          // joints that hit something hard: { name, speed, table, way }
     this.folded = false;      // his hands are at his own throat, so his elbows point down and to the front
     this.turns = Object.fromEntries(ORDER.map((name) => [name, new THREE.Quaternion()]));
+    this.known = {};          // which of those were worked out before, so a limb can go on from there
+    this.calm = 0;            // more than 0: somebody holds him, so he swings less
     for (const [name, bone, thick, weight] of JOINTS) {
       const home = new THREE.Vector3().setFromMatrixPosition(rest[bone]);
       if (name === 'top') home.y += HEAD_TOP * size;
@@ -97,6 +99,7 @@ export class Body {
     }
     this.left = 0;
     this.still = 0;
+    this.known = {};
   }
 
   /** Puts the joints where somebody else's headset says they are. They keep their speed, for when the physics takes over. */
@@ -151,7 +154,7 @@ export class Body {
     v4.set(0, 0, 0);
     for (const p of this.list) {
       if (!p.on) continue;
-      v1.subVectors(p.at, p.old).multiplyScalar(muscle > 0 ? 0.965 : 0.992).clampLength(0, 0.16);
+      v1.subVectors(p.at, p.old).multiplyScalar((muscle > 0 ? 0.965 : 0.988) - 0.030 * this.calm).clampLength(0, 0.16);
       moving = Math.max(moving, v1.lengthSq());
       p.away = (p.away ?? 9) + STEP;
       p.old.copy(p.at);
@@ -168,6 +171,7 @@ export class Body {
     }
     if (this.inner && heavy) for (const p of this.list) if (p.on) p.at.addScaledVector(v4, -1 / heavy); // every push has a push back
     if (muscle < 0.7) this.stiffen();
+    for (const hold of this.holds) if (hold.grip) this.steer(hold);
     for (let round = 0; round < ROUNDS; round++) {
       for (const link of this.links) if (link.on) this.solve(link);
       for (const hold of this.holds) this.pullHold(hold);
@@ -203,6 +207,18 @@ export class Body {
     v1.multiplyScalar((now - want) / now * link.stiff / (a.loose + b.loose));
     a.at.addScaledVector(v1, a.loose);
     b.at.addScaledVector(v1, -b.loose);
+  }
+
+  /**
+   * A hand that holds him also turns him: what is near your hand keeps the place it had in your hand. `grip` has those joints:
+   * { list: [[joint, offset, strength]], turn }, and `turn` is how far your hand has turned since you grabbed him.
+   */
+  steer(hold) {
+    for (const [p, offset, strength] of hold.grip.list) {
+      if (!p.on) continue;
+      v1.copy(offset).applyQuaternion(hold.grip.turn).add(hold.at).sub(p.at).multiplyScalar(strength).clampLength(0, 0.012);
+      p.at.add(v1);
+    }
   }
 
   /** How fast a joint moves right now. */
@@ -314,8 +330,8 @@ export class Body {
     this.bump(p, 'y', -1);
     p.at.y = height + p.thick;
     p.old.y = Math.min(p.old.y, p.at.y + 0.0004); // hardly any bounce
-    p.old.x += (p.at.x - p.old.x) * 0.16;           // it scrapes over the ground
-    p.old.z += (p.at.z - p.old.z) * 0.16;
+    p.old.x += (p.at.x - p.old.x) * 0.22;           // it scrapes over the ground
+    p.old.z += (p.at.z - p.old.z) * 0.22;
   }
 
   /** A bone breaks: from there on he can't use it any more, and it bends every way. `part` is arm_l, arm_r, leg_l, leg_r or spine. */
@@ -364,14 +380,14 @@ export class Body {
       D.spine_02.slerpQuaternions(D.pelvis, D.spine_03, 0.68);
     }
     if (P.top.on) {
-      this.aim(D.head, D.spine_03, P.neck, P.top);
+      this.aim(D.head, D.spine_03, P.neck, P.top, 'head');
       D.neck_01.slerpQuaternions(D.spine_03, D.head, 0.5);
     } else D.neck_01.copy(D.spine_03);
     for (const s of ['l', 'r']) {
       for (const [bone, from, to, parent] of LIMBS) {
         const a = P[`${from}_${s}`], b = P[`${to}_${s}`];
         const hangsOn = D[parent.startsWith('spine') || parent === 'pelvis' ? parent : `${parent}_${s}`];
-        if (a.on && b.on) this.aim(D[`${bone}_${s}`], hangsOn, a, b);
+        if (a.on && b.on) this.aim(D[`${bone}_${s}`], hangsOn, a, b, `${bone}_${s}`);
         else D[`${bone}_${s}`].copy(hangsOn);
       }
     }
@@ -410,10 +426,21 @@ export class Body {
   }
 
   /** Turns a bone along with the one it hangs on, and then so it points from joint `a` to `b`. */
-  aim(target, hangsOn, a, b) {
-    v1.subVectors(b.anim, a.anim).normalize().applyQuaternion(hangsOn);
+  aim(target, hangsOn, a, b, name = null) {
+    v1.subVectors(b.anim, a.anim).normalize();
     v2.subVectors(b.at, a.at).normalize();
-    return target.setFromUnitVectors(v1, v2).multiply(hangsOn);
+    v3.copy(v1).applyQuaternion(hangsOn);
+    const same = v3.dot(v2);
+    q1.setFromUnitVectors(v3, v2).multiply(hangsOn);                       // the shortest way from the bone it hangs on
+    if (!name || !this.known[name]) { if (name) this.known[name] = true; return target.copy(q1); }
+    // When it points nearly the other way, the shortest way can suddenly be another one, and his foot would flip around. So it goes
+    // on from where it was, and only slowly turns around its own length to where it should be.
+    v3.copy(v1).applyQuaternion(target);
+    target.premultiply(q2.setFromUnitVectors(v3, v2));
+    q3.copy(q1).multiply(q2.copy(target).invert());                         // what is left is a turn around its own length
+    if (q3.w < 0) q3.set(-q3.x, -q3.y, -q3.z, -q3.w);
+    const twist = 2 * Math.atan2(q3.x * v2.x + q3.y * v2.y + q3.z * v2.z, q3.w), quick = THREE.MathUtils.smoothstep(same, -0.75, 0.1);
+    return target.premultiply(q2.setFromAxisAngle(v2, THREE.MathUtils.clamp(twist * 0.22, -0.16, 0.16) * quick)).normalize();
   }
 
   /**

@@ -174,6 +174,49 @@ function getLook() {
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), h1 = new THREE.Vector3(), s1 = new THREE.Vector3(), k1 = new THREE.Vector3();
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
+/** Corners of one wound that would move with a bone on the other side of a cut move with the wound's own bone instead. */
+function oneSide(shape, start, own, sides) {
+  const { skinIndex, skinWeight } = shape.attributes;
+  let changed = false;
+  for (let i = start; i < start + CORNERS; i++) {
+    let other = false;
+    for (let k = 0; k < 4; k++) if (skinWeight.getComponent(i, k) > 0 && sides[skinIndex.getComponent(i, k)] !== sides[own]) other = true;
+    if (!other) continue;
+    skinIndex.setXYZW(i, own, 0, 0, 0);
+    skinWeight.setXYZW(i, 1, 0, 0, 0);
+    changed = true;
+  }
+  return changed;
+}
+
+/** A loose part with wounds on it is cut again. Leaves the near ones in `mesh`, and returns a mesh with the others, or null. */
+export function shareWounds(mesh, isFar, sideOf, skeleton) {
+  const { wounds } = mesh.userData, one = getFaces(), names = mesh.skeleton.bones.map((bone) => bone.name), sides = names.map((name) => !!sideOf(name)), near = [], far = [];
+  if (!wounds) return null;
+  wounds.forEach((wound, n) => {
+    const away = isFar(wound), list = away ? far : near, own = names.indexOf(wound.bone);
+    if (own >= 0) oneSide(mesh.geometry, n * CORNERS, own, sides);
+    if (wound.off === undefined || !wound.off) for (const k of one) list.push(k + n * CORNERS);
+  });
+  for (const name of ['skinIndex', 'skinWeight']) mesh.geometry.attributes[name].needsUpdate = true;
+  const other = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(mesh.geometry.attributes)) other.setAttribute(name, attribute);
+  other.setIndex(new THREE.BufferAttribute(new Uint16Array(far), 1));
+  const copy = far.length ? new THREE.SkinnedMesh(other, mesh.material) : null;
+  if (copy) {
+    copy.bind(skeleton, new THREE.Matrix4());
+    copy.frustumCulled = false;
+    copy.renderOrder = 1;
+    copy.userData.wounds = wounds.map((wound) => ({ ...wound, off: wound.off || !isFar(wound) }));
+  }
+  const shape = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(mesh.geometry.attributes)) shape.setAttribute(name, attribute);
+  shape.setIndex(new THREE.BufferAttribute(new Uint16Array(near), 1));
+  mesh.userData.wounds = wounds.map((wound) => ({ ...wound, off: wound.off || isFar(wound) }));
+  mesh.geometry = shape;
+  return copy;
+}
+
 export class Gashes {
   /** `meshes` are the skin and the clothes of somebody, with their corners in the rest pose. */
   constructor(meshes, skeleton) {
@@ -182,6 +225,7 @@ export class Gashes {
     this.next = 0;
     this.slots = [];           // { bone, middle } of every wound
     this.mesh = null;
+    this.cuts = [];            // for every cut through him: on which side each bone is
   }
 
   /** The mesh is only made when the first wound comes. */
@@ -290,11 +334,12 @@ export class Gashes {
     const from = new THREE.Vector3(), flip = Math.random() < 0.5 ? 1 : -1, turnedOver = Math.random() < 0.5 ? 1 : -1;
     const mirrored = flip * turnedOver < 0;
     let last = { lift: 0, mesh: null, corner: 0 };
+    const mine = Math.max(this.skeleton.bones.findIndex((bone) => bone.name === place), 0);
     for (let n = 0; n < CORNERS; n++) {
       // a mirrored model has to go around the other way
       const m = !mirrored ? n : n < BODY - 1 ? Math.floor(n / AROUND) * AROUND + (AROUND - (n % AROUND)) % AROUND : n < BODY ? n : BODY + Math.floor((n - BODY) / TUBE_ROUND) * TUBE_ROUND + (TUBE_ROUND - ((n - BODY) % TUBE_ROUND)) % TUBE_ROUND;
       const one = model[m], i = start + n;
-      if (one.gone) { position.setXYZ(i, at.x, at.y - 9, at.z); under.setX(i, 0); skinWeight.setXYZW(i, 1, 0, 0, 0); continue; }
+      if (one.gone) { position.setXYZ(i, at.x, at.y, at.z); under.setX(i, 0); skinIndex.setXYZW(i, mine, 0, 0, 0); skinWeight.setXYZW(i, 1, 0, 0, 0); continue; }
       const x = (one.x * half + one.ox * one.out) * flip, y = (one.y * wide + one.oy * one.out) * turnedOver;
       from.copy(at).addScaledVector(along, x).addScaledVector(across, y);
       // how high the skin is here
@@ -309,18 +354,16 @@ export class Gashes {
         const { skinIndex: si, skinWeight: sw } = last.mesh.geometry.attributes;
         for (let k = 0; k < 4; k++) { skinIndex.setComponent(i, k, si.getComponent(last.corner, k)); skinWeight.setComponent(i, k, sw.getComponent(last.corner, k)); }
       } else {
-        skinIndex.setXYZW(i, this.skeleton.bones.findIndex((bone) => bone.name === place), 0, 0, 0);
+        skinIndex.setXYZW(i, mine, 0, 0, 0);
         skinWeight.setXYZW(i, 1, 0, 0, 0);
       }
     }
+    for (const sides of this.cuts) oneSide(this.mesh.geometry, start, mine, sides);
     this.shade(start, outward);
     this.slots[slot] = { bone: place, middle: at.clone() };
     const shape = this.mesh.geometry;
     shape.setDrawRange(0, (this.nextSmall === undefined ? Math.min(this.next, MOST - SMALL) : MOST) * getFaces().length);
-    for (const attribute of Object.values(shape.attributes)) {
-      attribute.addUpdateRange(start * attribute.itemSize, CORNERS * attribute.itemSize);
-      attribute.needsUpdate = true;
-    }
+    this.send(start, Object.values(shape.attributes));
     return slot;
   }
 
@@ -342,12 +385,33 @@ export class Gashes {
     }
   }
 
+  /** Takes a wound away: all of its corners go to one point, and move with one bone. Otherwise they would be pulled apart. */
   hide(slot) {
-    const { position } = this.mesh.geometry.attributes, start = slot * CORNERS;
-    for (let i = 0; i < CORNERS; i++) position.setXYZ(start + i, 0, -9, 0);
-    position.addUpdateRange(start * 3, CORNERS * 3);
-    position.needsUpdate = true;
+    const { position, skinIndex, skinWeight } = this.mesh.geometry.attributes, start = slot * CORNERS;
+    for (let i = start; i < start + CORNERS; i++) { position.setXYZ(i, 0, 1, 0); skinIndex.setXYZW(i, 0, 0, 0, 0); skinWeight.setXYZW(i, 1, 0, 0, 0); }
+    this.send(start, [position, skinIndex, skinWeight]);
     this.slots[slot] = null;
+  }
+
+  send(start, attributes) {
+    for (const attribute of attributes) {
+      attribute.addUpdateRange(start * attribute.itemSize, CORNERS * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
+  }
+
+  /**
+   * He was cut. A wound right at the cut has corners on both sides, and must not be stretched between them: from now on all of it
+   * moves with its own side, and so do the wounds that still come. `sideOf(bone)` tells on which side a bone is.
+   */
+  keepSides(sideOf) {
+    const sides = this.skeleton.bones.map((bone) => !!sideOf(bone.name));
+    this.cuts.push(sides);
+    if (!this.mesh) return;
+    this.slots.forEach((slot, n) => {
+      const own = slot ? this.skeleton.bones.findIndex((bone) => bone.name === slot.bone) : -1;
+      if (own >= 0 && oneSide(this.mesh.geometry, n * CORNERS, own, sides)) this.send(n * CORNERS, [this.mesh.geometry.attributes.skinIndex, this.mesh.geometry.attributes.skinWeight]);
+    });
   }
 
   /** A part came off: the wounds on it (`isOff(slot)`) go along. Returns a mesh for that part, or null. */
@@ -368,6 +432,7 @@ export class Gashes {
     mesh.bind(skeleton, new THREE.Matrix4());
     mesh.frustumCulled = false;
     mesh.renderOrder = 1;
+    mesh.userData.wounds = go.map((slot) => ({ bone: this.slots[slot].bone, middle: this.slots[slot].middle.clone() }));
     for (const slot of go) this.hide(slot);
     return mesh;
   }

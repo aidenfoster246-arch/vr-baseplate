@@ -41,6 +41,41 @@ export function getReadyToCut(mesh) {
 }
 
 /**
+ * Between his legs, trousers go straight from one leg to the other. When he lies there with his legs apart, that becomes a big web.
+ * So what is right between them moves mostly with his hips.
+ */
+export function softCrotch(mesh) {
+  const { skinIndex, skinWeight } = mesh.geometry.attributes, index = mesh.geometry.index.array, names = mesh.skeleton.bones.map((bone) => bone.name), hips = names.indexOf('pelvis');
+  const count = Math.min(mesh.geometry.drawRange.count, index.length), sides = new Int8Array(mesh.userData.room.used), near = new Float32Array(sides.length);
+  if (hips < 0) return;
+  for (let i = 0; i < sides.length; i++) for (let k = 0; k < 4; k++) if (skinWeight.getComponent(i, k) > 0.45) sides[i] = { thigh_l: 1, thigh_r: 2 }[names[skinIndex.getComponent(i, k)]] ?? sides[i];
+  for (let k = 0; k < count; k += 3) {
+    const all = [index[k], index[k + 1], index[k + 2]];
+    if (all.some((i) => sides[i] === 1) && all.some((i) => sides[i] === 2)) for (const i of all) near[i] = 0.72;
+  }
+  for (const much of [0.5, 0.28, 0.12]) { // and a bit less around it
+    const list = [];
+    for (let k = 0; k < count; k += 3) {
+      const all = [index[k], index[k + 1], index[k + 2]];
+      if (all.some((i) => near[i] > much)) for (const i of all) if (!near[i]) list.push(i);
+    }
+    for (const i of list) near[i] = much;
+  }
+  for (let i = 0; i < near.length; i++) {
+    if (!near[i]) continue;
+    // the least important bone makes place for his hips
+    let slot = 0;
+    for (let k = 0; k < 4; k++) if (skinIndex.getComponent(i, k) === hips && skinWeight.getComponent(i, k) > 0) { slot = k; break; } else if (skinWeight.getComponent(i, k) < skinWeight.getComponent(i, slot)) slot = k;
+    const had = skinIndex.getComponent(i, slot) === hips ? skinWeight.getComponent(i, slot) : 0, values = [0, 1, 2, 3].map((k) => (k === slot ? 0 : skinWeight.getComponent(i, k))), rest = values.reduce((x, y) => x + y, 0);
+    const hip = Math.max(had, near[i]);
+    if (rest > 0) for (let k = 0; k < 4; k++) values[k] *= (1 - hip) / rest;
+    values[slot] = rest > 0 ? hip : 1;
+    skinIndex.setComponent(i, slot, hips);
+    for (let k = 0; k < 4; k++) skinWeight.setComponent(i, k, values[k]);
+  }
+}
+
+/**
  * Cuts one mesh. `beyond` has the numbers of the bones past the cut, `bone` the number of the bone that is cut,
  * and the cut goes through `point` with `way` pointing to the part that comes off (both in the rest pose).
  * Takes that part out of the mesh and returns the triangles of it, or null. Adds points on the cut edge to `edge`.
@@ -86,7 +121,7 @@ export function cutMesh(mesh, beyond, bone, point, way, edge, split = null) {
     let n = made.get(key);
     if (n === undefined) {
       n = room.used;
-      if (n >= side.length || (n + 1) * 3 > at.length) return i; // no room left
+      if (n >= side.length || (n + 1) * 3 > at.length) return -1; // no room left
       room.used += 1;
       if (split) side[n] = far ? 0.001 : -0.001;
       const t = side[i] / (side[i] - side[j]);
@@ -115,8 +150,9 @@ export function cutMesh(mesh, beyond, bone, point, way, edge, split = null) {
       const [p, q, r] = (side[x] > 0) === lone ? [x, y, z] : (side[y] > 0) === lone ? [y, z, x] : [z, x, y];
       const [tip, rest] = lone ? [off, stay] : [stay, off];
       const pq = corner(p, q, lone ? 1 : 0), pr = corner(p, r, lone ? 1 : 0);
-      tip.push(p, pq, pr);
       const qp = split ? corner(p, q, lone ? 0 : 1) : pq, rp = split ? corner(p, r, lone ? 0 : 1) : pr;
+      if (pq < 0 || pr < 0 || qp < 0 || rp < 0) continue;      // a tiny hole is better than a triangle that is stretched between both parts
+      tip.push(p, pq, pr);
       rest.push(qp, q, r, qp, r, rp);
     }
   }
