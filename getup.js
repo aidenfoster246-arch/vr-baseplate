@@ -33,8 +33,17 @@ export const FROM_BACK = [
     shoulder: both([0.76, 0.18, 1.18]), elbow: both([0.68, 0.27, 0.95]), wrist: both([0.68, 0.17, 0.72]), fingers: both([0.72, 0.15, 0.63]),
     hip: both([0.42, 0.10, 0.77]), knee: both([0.66, 0.14, 0.45]), ankle: both([0.45, 0.13, 0.09]), toes: both([0.58, 0.15, 0.03]) },
 ];
+/** Somebody who bleeds to death sinks to his knees: first upright, and then lower and lower. He holds his wound himself. */
+export const KNEELING = [
+  { pelvis: [0.28, 0, 0.47], chest: [0.36, 0, 0.78], neck: [0.44, 0, 1.00], top: [0.51, 0, 1.19],
+    shoulder: both([0.40, 0.18, 0.94]), elbow: both([0.44, 0.27, 0.69]), wrist: both([0.52, 0.18, 0.48]), fingers: both([0.56, 0.15, 0.38]),
+    hip: both([0.28, 0.10, 0.45]), knee: both([0.40, 0.15, 0.07]), ankle: both([-0.02, 0.13, 0.08]), toes: both([-0.12, 0.13, 0.03]) },
+  { pelvis: [0.10, 0, 0.27], chest: [0.31, 0, 0.53], neck: [0.45, 0, 0.68], top: [0.59, 0, 0.80],
+    shoulder: both([0.41, 0.18, 0.64]), elbow: both([0.44, 0.28, 0.40]), wrist: both([0.52, 0.18, 0.24]), fingers: both([0.56, 0.15, 0.15]),
+    hip: both([0.12, 0.10, 0.25]), knee: both([0.46, 0.17, 0.07]), ankle: both([0.06, 0.14, 0.07]), toes: both([-0.05, 0.14, 0.03]) },
+];
 const PAIRS = ['shoulder', 'elbow', 'wrist', 'fingers', 'hip', 'knee', 'ankle', 'toes'];
-for (const steps of [FROM_BELLY, FROM_BACK]) {
+for (const steps of [FROM_BELLY, FROM_BACK, KNEELING]) {
   for (const step of steps) {
     step.joints = { pelvis: step.pelvis, chest: step.chest, neck: step.neck, top: step.top };
     for (const pair of PAIRS) [step.joints[`${pair}_l`], step.joints[`${pair}_r`]] = step[pair];

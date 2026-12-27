@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=11';
-import { makeCrowd } from './crowd.js?v=11';
-import { makeHands } from './hands.js?v=11';
-import { makeHealth } from './health.js?v=11';
-import { makeMe } from './me.js?v=11';
-import { PEOPLE } from './people.js?v=11';
-import { makeWatch } from './watch.js?v=11';
-import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=11';
-import { SUN, makeWorld } from './world.js?v=11';
+import { makeBlood } from './blood.js?v=12';
+import { makeCrowd } from './crowd.js?v=12';
+import { makeHands } from './hands.js?v=12';
+import { makeHealth } from './health.js?v=12';
+import { makeMe } from './me.js?v=12';
+import { PEOPLE } from './people.js?v=12';
+import { makeRealHands } from './realhands.js?v=12';
+import { makeWatch } from './watch.js?v=12';
+import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=12';
+import { SUN, makeWorld } from './world.js?v=12';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -60,11 +61,11 @@ function buzz(hand, strength, milliseconds) {
 
 const palm = new THREE.Vector3();
 
-function grab(grip) {
+function grab(grip, reach = BODY_REACH) {
   weapons.firm(grip); // a weapon that just appeared in your hand: now you really hold it
   if (grip.userData.holding || grip.userData.weapon) return;
   const weapon = weapons.near(grip);
-  const body = crowd.near(grip.getWorldPosition(palm), BODY_REACH);
+  const body = crowd.near(grip.getWorldPosition(palm), reach);
   if (weapon && (!body || weapon.gap < Math.max(body.gap, 0) + 0.03)) {
     weapon.take();
     buzz(grip, 0.6, 60);
@@ -162,6 +163,14 @@ const watch = makeWatch({
   picked: (page, item) => (page === 0 ? pickWeapon(item) : pickEnemy(item)),
 });
 
+// Without controllers: your real hands. They do everything a controller does.
+const realHands = makeRealHands({
+  renderer, player, head, grips, grab, letGo,
+  gripIn: (side) => me.gripIn(side),
+  near: (grip) => (weapons.near(grip)?.gap ?? 9) < 0.09 || !!crowd.near(grip.getWorldPosition(palm), 0.11),
+  busy: () => watch.open,
+});
+
 /** The weapon you had disappears, and the new one appears in the same hand. Picking what you already hold puts it away. */
 function pickWeapon({ key, name }) {
   const old = weapons.current;
@@ -202,10 +211,18 @@ function fight(seconds) {
     } else if (weapon.dangerous && weapon.cooling <= 0) {
       const power = attack((target) => target.hitWith(weapon.path, weapon));
       if (power > 0) {
-        weapon.cooling = weapon.wait;
+        weapon.cooling = weapon.goesOn ? 0 : weapon.wait; // a hard swing goes on through whatever comes next
         weapon.dripping = 6;
         weapon.coat.add(0.16 + 0.22 * power);
         for (const { hand: grip } of weapon.hands) buzz(grip, 0.5 + 0.5 * power, weapon.blunt ? 140 : 90);
+      }
+    }
+    // A sharp blade on his throat: draw it across, and it opens.
+    if (weapon.hands.length && !weapon.stuck && !weapon.blunt && weapon.slice > 0.3) {
+      for (const person of crowd.people) {
+        const touch = person.draw(weapon.path, weapon, seconds);
+        if (touch > 0) for (const { hand: grip } of weapon.hands) if (touch === 1 || Math.random() < seconds * 20) buzz(grip, touch === 1 ? 1 : touch, touch === 1 ? 180 : 30);
+        if (touch === 1) weapon.dripping = 6;
       }
     }
     // A bloody weapon drips, and a fast swing flings the blood off it.
@@ -244,6 +261,8 @@ function fight(seconds) {
 
 /** One hand's thumbstick (or trackpad), from -1 to 1, whether its trigger is held, and whether its X (or A) button is. */
 function readStick(hand) {
+  const real = realHands.of(hand);
+  if (real) return { x: real.axes[2], y: real.axes[3], trigger: real.buttons[0].value > 0.5, button: false };
   for (const source of renderer.xr.getSession()?.inputSources ?? []) {
     const axes = source.gamepad?.axes;
     if (source.handedness !== hand || !axes) continue;
@@ -329,6 +348,7 @@ renderer.setAnimationLoop((time) => {
   stayFast((time - last) / 1000);
   last = time;
   if (renderer.xr.isPresenting) {
+    realHands.update(seconds);
     turnAround(seconds);
     walk(seconds);
     player.updateMatrixWorld(true);
@@ -337,7 +357,7 @@ renderer.setAnimationLoop((time) => {
   weapons.update(seconds);
   for (const hand of hands) hand.update(seconds);
   me.update(seconds, renderer.xr.isPresenting);
-  watch.update(seconds, renderer.xr.isPresenting, readStick('right'), readStick('left').button);
+  watch.update(seconds, renderer.xr.isPresenting, realHands.wheel() ?? readStick('right'), readStick('left').button);
   fight(seconds);
   blood.update(seconds);
   renderer.render(scene, head);
@@ -363,19 +383,19 @@ showEnemyAtMenu();
 const menu = document.getElementById('menu');
 const enter = document.getElementById('enter');
 const help = document.getElementById('help');
-const controls = help.textContent;
+const controls = help.innerHTML;
 
 async function checkForVR() {
   const ready = await navigator.xr?.isSessionSupported('immersive-vr').catch(() => false);
   enter.disabled = !ready;
   enter.textContent = ready ? 'Enter VR' : 'No VR headset found';
-  help.textContent = ready ? controls : 'Open this page in the web browser inside your VR headset.';
+  help.innerHTML = ready ? controls : 'Open this page in the web browser inside your VR headset.';
 }
 
 enter.addEventListener('click', async () => {
   enter.disabled = true;
   try {
-    const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+    const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     session.addEventListener('end', () => {
       for (const grip of grips) letGo(grip, true);
       weapons.choose(null);

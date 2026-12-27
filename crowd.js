@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeEnemy } from './enemy.js?v=11';
-import { PEOPLE } from './people.js?v=11';
+import { makeEnemy } from './enemy.js?v=12';
+import { PEOPLE } from './people.js?v=12';
 
 // Everyone you fight. Nobody comes by himself: you pick them on your watch. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there

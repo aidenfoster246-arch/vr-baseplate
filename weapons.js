@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=11';
+import { makeCoat } from './blood.js?v=12';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it
 const GRAB_TIME = 0.09;        // seconds it takes to settle in your hand
 const GRAVITY = 9.8;
+const REAL_HAND = 1.3;         // the headset sees a quick real hand slower than it is, so its swings count a bit more
 const APPEARS_IN = 0.2;        // seconds it takes a weapon to appear or disappear
 
 // The table. You can put your weapon on it. You and the enemies can't walk through it.
@@ -362,6 +363,7 @@ function makeWeapon(name, load, scene, player, floorSize) {
     cooling: 0,       // seconds until it can hurt again
     dripping: 0,      // seconds it still drips
     leaving: false,   // it is disappearing
+    goesOn: false,    // this swing went through somebody and still goes on
     finished: false,  // it is gone
     distanceTo, hold, give, vanish, letGo, firm, settle,
     /** Throws it with a speed. */
@@ -429,12 +431,13 @@ export function makePath(object, player, first, second) {
     path.edge.setFromMatrixColumn(object.matrixWorld, 0).normalize().add(path.from); // which way the flat of the blade lies
     path.face.setFromMatrixColumn(object.matrixWorld, 2).normalize();                      // and which way it faces
     if (held) player.getWorldQuaternion(way);
+    const more = held && (object.userData.isHand || object.parent?.userData.isHand) ? REAL_HAND : 1;
     [path.from, path.to].forEach((point, i) => {
       before[i].copy(near[i]);
       near[i].copy(point);
       if (held) player.worldToLocal(near[i]);
       if (!started) return speeds[i].set(0, 0, 0);
-      step.subVectors(near[i], before[i]).divideScalar(seconds);
+      step.subVectors(near[i], before[i]).multiplyScalar(more / seconds);
       if (held) step.applyQuaternion(way);
       return speeds[i].lerp(step, Math.min(seconds * 40, 1));
     });

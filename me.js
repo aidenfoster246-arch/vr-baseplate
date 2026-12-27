@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=11';
-import { makePersonLookReal, patch } from './looks.js?v=11';
-import { flightHits, frame, middleOf } from './reach.js?v=11';
-import { Soak } from './soak.js?v=11';
+import { makeWounds } from './blood.js?v=12';
+import { makePersonLookReal, patch } from './looks.js?v=12';
+import { handFrame } from './realhands.js?v=12';
+import { flightHits, frame, middleOf } from './reach.js?v=12';
+import { Soak } from './soak.js?v=12';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -46,6 +47,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     hand: new THREE.Vector3(), turn: new THREE.Quaternion(),
     foot: { at: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), yaw: 0, fromYaw: 0, toYaw: 0, step: 1, ready: false },
   }));
+  const inHand = {};
   let ready = false;
   let soak = null;
   let standing = 1.62;          // how high your eyes are when you stand
@@ -317,6 +319,14 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       }
       foot.copy(under).addScaledVector(way, along).setY(up);
       const footYaw = yaw + going * 0;
+      // your shoes leave prints when you stepped in blood
+      const onFloor = going > 0.5 ? u < down * 0.5 : one.step >= 1;
+      if (onFloor && !one.printed) {
+        const x = going > 0.5 ? foot.x : one.at.x, z = going > 0.5 ? foot.z : one.at.z;
+        if (one.wet > 0.12) blood().footprint(x, z, going > 0.5 ? yaw : one.yaw, one.wet, 0.30 * size);
+        one.wet = Math.max((one.wet ?? 0) * 0.74, blood().wetAt(x, z));
+      }
+      one.printed = onFloor;
       if (going > 0.5) { one.at.copy(foot).setY(0); one.yaw = footYaw; one.step = 1; }
       foot.lerp(v3.copy(one.at).setY(lift), 1 - going);
       const tilt = pitch * going + lift * 3 * (1 - going);
@@ -346,9 +356,44 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
 
   // ---------------------------------------------------------------- fingers
 
+  /** Your real fingers: every bone turns so it points the way your own finger does. */
+  const real = {};
+  function readFingers(s) {
+    const point = (name) => home[`${name}_${s}`];
+    const chains = {};
+    for (const name of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      chains[name] = [1, 2, 3].map((k) => {
+        const id = `${name}_0${k}_${s}`;
+        return { bone: bones[id], turn: restTurn[id], way: k < 3 ? home[`${name}_0${k + 1}_${s}`].clone().sub(home[id]).normalize() : new THREE.Vector3(0, 1, 0).applyQuaternion(restTurn[id]) };
+      });
+    }
+    return { chains, frame: new THREE.Quaternion().setFromRotationMatrix(handFrame(point('hand'), point('index_01'), point('middle_01'), point('pinky_01'), new THREE.Matrix4())), hand: restTurn[`hand_${s}`] };
+  }
+  const bent = new THREE.Quaternion(), above = new THREE.Quaternion(), here = new THREE.Quaternion();
+  function followFingers(side, bends, seconds) {
+    const { chains, frame: base, hand } = (real[side.s] ??= readFingers(side.s));
+    for (const [name, chain] of Object.entries(chains)) {
+      bent.identity();
+      above.copy(hand);
+      chain.forEach(({ bone, turn, way: rests }, k) => {
+        const to = v1.copy(bends[`${name}_0${k + 1}`]).applyQuaternion(base);
+        bent.premultiply(q3.setFromUnitVectors(v2.copy(rests).applyQuaternion(bent), to));
+        here.copy(bent).multiply(turn);
+        bone.quaternion.slerp(above.invert().multiply(here), Math.min(seconds * 32, 1));
+        above.copy(here);
+      });
+    }
+  }
+
   function moveFingers(seconds) {
+    for (const side of sides) {
+      const data = side.grip?.userData;
+      side.real = !!(side.tracked && data.isHand && data.bends && !data.weapon && !data.holding);
+      if (side.real) followFingers(side, data.bends, seconds);
+    }
     for (const one of fingers) {
       const side = sides[one.s === 'l' ? 0 : 1];
+      if (side.real) continue;
       const { grip } = side;
       const buttons = grip?.userData.gamepad?.buttons;
       const squeeze = buttons?.[1]?.value ?? 0, trigger = buttons?.[0]?.value ?? 0;
@@ -394,6 +439,18 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       root.updateMatrixWorld(true);
       soak.update(seconds);
       started = true;
+    },
+    /** Where a controller is inside one of your hands, seen from the frame of that hand (see `handFrame`). */
+    gripIn(name) {
+      if (!ready) return null;
+      const s = name === 'left' ? 'l' : 'r';
+      return (inHand[s] ??= (() => {
+        const { o, x, y, z } = HOLDS[s];
+        const [wrist, index, middle, pinky] = ['hand', 'index_01', 'middle_01', 'pinky_01'].map((one) => home[`${one}_${s}`]);
+        const found = handFrame(wrist, index, middle, pinky, new THREE.Matrix4()).invert().multiply(new THREE.Matrix4().makeBasis(new THREE.Vector3(...x), new THREE.Vector3(...y), new THREE.Vector3(...z)).setPosition(...o));
+        found.long = wrist.distanceTo(middle);
+        return found;
+      })());
     },
     /** You were moved without walking, so your legs don't have to follow. */
     jump() { started = false; for (const side of sides) side.foot.ready = false; },

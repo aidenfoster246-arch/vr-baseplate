@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=11';
+import { TABLE } from './weapons.js?v=12';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;
@@ -37,6 +37,7 @@ export class Body {
     this.holds = [];          // { a, b, t, at, power }: a place on his body that follows a point in the room
     this.left = 0;
     this.still = 0;
+    this.folded = false;      // his hands are at his own throat, so his elbows point down and to the front
     this.turns = Object.fromEntries(ORDER.map((name) => [name, new THREE.Quaternion()]));
     for (const [name, bone, thick, weight] of JOINTS) {
       const home = new THREE.Vector3().setFromMatrixPosition(rest[bone]);
@@ -119,8 +120,8 @@ export class Body {
       moving = Math.max(moving, v1.lengthSq());
       p.old.copy(p.at);
       p.at.add(v1);
-      p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(muscle * 1.4, 1));
       const pull = muscle * p.strong;
+      p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(pull * 1.4, 1));
       if (pull > 0) p.at.lerp(p.goal, pull * pull * 0.42);
     }
     for (let round = 0; round < ROUNDS; round++) {
@@ -177,7 +178,7 @@ export class Body {
     this.frontOf(v3);
     for (const s of ['l', 'r']) {
       if (P['ankle_' + s].on && P['knee_' + s].on) this.keepSide(P['hip_' + s], P['knee_' + s], P['ankle_' + s], v3, 1);
-      if (P['wrist_' + s].on && P['elbow_' + s].on) this.keepSide(P['shoulder_' + s], P['elbow_' + s], P['wrist_' + s], v3, -1);
+      if (!this.folded && P['wrist_' + s].on && P['elbow_' + s].on) this.keepSide(P['shoulder_' + s], P['elbow_' + s], P['wrist_' + s], v3, -1);
     }
   }
 

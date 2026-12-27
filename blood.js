@@ -1,15 +1,19 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=11';
-import { NOISE } from './soak.js?v=11';
-import { TABLE } from './weapons.js?v=11';
+import { patch } from './looks.js?v=12';
+import { NOISE } from './soak.js?v=12';
+import { TABLE } from './weapons.js?v=12';
 
 // Blood you can see: open wounds, liquid that flies through the air, and what it leaves on everything it hits.
 const MAX_WOUNDS = 10;
 const MAX_STUMPS = 8;            // places where a part came off
-const MAX_DROPS = 760;
+const MAX_DROPS = 900;
+const MAX_BITS = 44;              // bits of flesh, and
+const MAX_SPLINTERS = 14;         // splinters of bone
+const JET_DROPS = 105;            // how many drops a jet of blood is made of, every second
 const MAX_MARKS = 1300;
 const MAX_SPLASHES = 26;
 const GRAVITY = 9.8;
+const MARK = { print: 3, smear: 13, pools: [14, 15] };   // some of the 16 pictures of marks
 const DROP_COLOR = new THREE.Color(0.17, 0.0026, 0.002);
 
 const random = (a, b) => a + Math.random() * (b - a);
@@ -18,6 +22,7 @@ const dummy = new THREE.Object3D();
 const vector = new THREE.Vector3();
 const vector2 = new THREE.Vector3();
 const vector3 = new THREE.Vector3();
+const turned = new THREE.Quaternion();
 const FORWARD = new THREE.Vector3(0, 0, 1);
 
 /** Adds code to one of three.js's own materials, so blood is painted per pixel on top of its normal look. */
@@ -71,6 +76,7 @@ export function makeWounds() {
     stumpAt: { value: Array.from({ length: MAX_STUMPS }, () => new THREE.Vector4(0, -9, 0, 0.1)) },  // w: how thick it is there
     stumpWay: { value: Array.from({ length: MAX_STUMPS }, () => new THREE.Vector4(0, 1, 0, 0)) },     // w: seconds it has bled
     stumpCount: { value: 0 },
+    bloodless: { value: 0 },
   };
   const wounds = [];
   let next = 0;
@@ -83,7 +89,8 @@ uniform float woundBlunt[${MAX_WOUNDS}];
 uniform int woundCount;
 uniform vec4 stumpAt[${MAX_STUMPS}];
 uniform vec4 stumpWay[${MAX_STUMPS}];
-uniform int stumpCount;`;
+uniform int stumpCount;
+uniform float bloodless;`;
 
   // Blood from the picture: soaked into cloth, or lying on skin.
   const fromPicture = (cloth) => /* glsl */`
@@ -204,7 +211,8 @@ uniform int stumpCount;`;
     wounds,
     /** Lets a material show this blood. `picture` is where drops and stains are painted, if it has one. */
     paintOn(material, picture = null, cloth = false) {
-      const code = picture ? `
+      const code = picture ? `${cloth ? '' : `
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.45, 0.40, 0.15))) * vec3(1.02, 0.99, 0.95) + 0.015, bloodless * 0.62); // without blood he gets pale`}
 vec3 stain = texture2D(bloodPicture, vMapUv).rgb;
 vec3 look = woundCount > 0 ? bloodView() : vec3(0.0, 0.0, 1.0);
 if (stain.r + stain.g > 0.003 || stumpCount > 0) { // clean skin and clothes cost nothing
@@ -235,7 +243,7 @@ if (woundCount + stumpCount > 0) {
       uniforms.woundBlunt.value[i] = blunt ? 1 : 0;
       uniforms.woundCount.value = Math.min(next, MAX_WOUNDS);
       return (wounds[i] = {
-        bone, local: start.clone().lerp(end, 0.5).applyMatrix4(inverse), outward: outward.clone().transformDirection(inverse), strength, blunt, age: 0, wait: 0,
+        bone, local: start.clone().lerp(end, 0.5).applyMatrix4(inverse), outward: outward.clone().transformDirection(inverse), strength, blunt, age: 0, wait: 0, jet: {},
         /** Pulls the wound further open. */
         gape(more) { uniforms.woundEnd.value[i].w = Math.min(uniforms.woundEnd.value[i].w * more, 0.016); },
       });
@@ -247,6 +255,8 @@ if (woundCount + stumpCount > 0) {
       uniforms.stumpWay.value[i].set(way.x, way.y, way.z, 0);
       uniforms.stumpCount.value = i + 1;
     },
+    /** How pale he is, from 0 to 1. */
+    pale(much) { uniforms.bloodless.value = much; },
     clear() {
       uniforms.stumpCount.value = 0;
       next = 0;
@@ -254,15 +264,23 @@ if (woundCount + stumpCount > 0) {
       uniforms.woundCount.value = 0;
     },
     /** Keeps wounds bleeding and dripping. `alive` lets them pump with his heartbeat. */
-    update(seconds, blood, alive = true) {
+    update(seconds, blood, alive = true, owner = null) {
       for (let i = 0; i < uniforms.stumpCount.value; i++) uniforms.stumpWay.value[i].w += seconds;
       wounds.forEach((wound, i) => {
         wound.age += seconds;
         uniforms.woundStart.value[i].w = wound.age;
         wound.wait -= seconds;
-        if (wound.wait > 0 || wound.age > 22 || wound.plugged) return;
+        if (wound.age > 30 || wound.plugged) return;
         const beat = alive ? Math.max(Math.sin(wound.age * 8.5), 0) ** 2 : 0.15;
-        const force = wound.strength * Math.exp(-wound.age * (alive ? 0.28 : 0.9));
+        const force = wound.strength * Math.exp(-wound.age * (alive ? wound.slow ?? 0.2 : 0.8));
+        if (force * beat > 0.42 && !wound.blunt) { // his heart pumps it out in a jet
+          vector.copy(wound.local).applyMatrix4(wound.bone.matrixWorld);
+          vector2.copy(wound.outward).transformDirection(wound.bone.matrixWorld);
+          vector2.y += 0.25;
+          wound.jet.owner = owner;
+          blood.squirt(wound.jet, vector, vector2.multiplyScalar(0.35 + 1.5 * force * beat), 0.0021 + 0.0017 * Math.min(force, 1.2), seconds);
+        } else blood.stopJet(wound.jet);
+        if (wound.wait > 0) return;
         wound.wait = random(0.6, 1.4) / (3 + 60 * force * (0.2 + 0.8 * beat));
         if (force < 0.03) return;
         vector.copy(wound.local).applyMatrix4(wound.bone.matrixWorld);
@@ -333,25 +351,26 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
   drops.frustumCulled = false;
   for (let i = 0; i < MAX_DROPS; i++) drops.setMatrixAt(i, nothing);
   scene.add(drops);
-  const flying = Array.from({ length: MAX_DROPS }, () => ({ alive: false, at: new THREE.Vector3(), old: new THREE.Vector3(), speed: new THREE.Vector3(), size: 0, age: 0, spray: 0 }));
+  const flying = Array.from({ length: MAX_DROPS }, () => ({ alive: false, at: new THREE.Vector3(), old: new THREE.Vector3(), speed: new THREE.Vector3(), size: 0, age: 0, spray: 0, number: 0, owner: null, before: null, beforeNumber: 0, tears: 0 }));
+  let born = 0;
   let nextDrop = 0;
   let turn = 0;
 
   // --- marks on the floor, the table and the walls
   const quad = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2); // its top points to -Z
-  const cell = new THREE.InstancedBufferAttribute(new Float32Array(MAX_MARKS * 3), 3); // which picture, and when it landed
+  const cell = new THREE.InstancedBufferAttribute(new Float32Array(MAX_MARKS * 4), 4); // which picture, when it landed, and how much blood
   quad.setAttribute('markCell', cell);
   const look = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.125, 0.0026, 0.0019), roughness: 0.17, metalness: 0, envMapIntensity: 0.34, alphaMap: sheets.marks, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   look.onBeforeCompile = (shader) => {
     shader.uniforms.now = time;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 markCell;\nvarying float vBorn;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAlphaMapUv = uv * 0.25 + markCell.xy;\nvBorn = markCell.z;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 markCell;\nvarying float vBorn;\nvarying float vMuch;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAlphaMapUv = uv * 0.25 + markCell.xy;\nvBorn = markCell.z;\nvMuch = markCell.w;');
     // thin at the rim and thick in the middle: lighter red there, a round shiny edge, and nearly black where it is deep
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float now;\nvarying float vBorn;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform float now;\nvarying float vBorn;\nvarying float vMuch;\n${NOISE}`)
       .replace('#include <alphamap_fragment>', `
-	float layer = texture2D(alphaMap, vAlphaMapUv).g;
+	float layer = texture2D(alphaMap, vAlphaMapUv).g * vMuch;
 	float lumps = bloodNoise(vec3(vAlphaMapUv * 90.0, vBorn));
 	float fresh = exp(-max(now - vBorn, 0.0) / 70.0);
 	diffuseColor.a *= smoothstep(0.24, 0.34, layer) * (0.84 + 0.14 * smoothstep(0.4, 0.95, layer));
@@ -378,7 +397,7 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
   let nextMark = 0;
 
   /** Leaves a mark. `kind` is one of the 16 pictures, `turned` how it lies, and `up` which way the surface faces. */
-  function mark(x, y, z, width, length, turned, kind, wall = null) {
+  function mark(x, y, z, width, length, turned, kind, wall = null, much = 1) {
     let i = nextMark;
     nextMark = (nextMark + 1) % MAX_MARKS;
     if (pools.some((one) => one.index === i)) { i = nextMark; nextMark = (nextMark + 1) % MAX_MARKS; }
@@ -388,9 +407,9 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
     dummy.scale.set(width, 1, length);
     dummy.updateMatrix();
     marks.setMatrixAt(i, dummy.matrix);
-    cell.setXYZ(i, (kind % 4) * 0.25, 0.75 - Math.floor(kind / 4) * 0.25, time.value);
+    cell.setXYZW(i, (kind % 4) * 0.25, 0.75 - Math.floor(kind / 4) * 0.25, time.value, much);
     marks.instanceMatrix.addUpdateRange(i * 16, 16);
-    cell.addUpdateRange(i * 3, 3);
+    cell.addUpdateRange(i * 4, 4);
     marks.instanceMatrix.needsUpdate = cell.needsUpdate = true;
     return i;
   }
@@ -471,7 +490,131 @@ void main() {
     one.speed.copy(speed);
     one.size = size;
     one.age = 0;
+    one.number = ++born;
+    one.owner = null;
+    one.before = null;
     one.spray = spray; // more than 0: a cloud of tiny drops that leaves a whole patch of dots this wide
+    return one;
+  }
+
+  /**
+   * Blood that comes out under pressure: a jet of drops that hang together until it tears apart. Call it every frame with
+   * the same `jet` object. `speed` is how it leaves the body, and `wide` half of how thick it is.
+   */
+  function squirt(jet, at, speed, wide, seconds) {
+    jet.at ??= at.clone();
+    jet.speed ??= speed.clone();
+    if (!jet.on) { jet.at.copy(at); jet.speed.copy(speed); jet.last = null; jet.owed = 0; }
+    jet.on = true;
+    jet.owed += seconds * JET_DROPS;
+    const count = Math.floor(jet.owed);
+    jet.owed -= count;
+    for (let i = 0; i < count; i++) {
+      const t = (i + 1) / count, flew = (1 - t) * seconds;   // the ones that left earlier are further by now
+      vector.lerpVectors(jet.speed, speed, t);
+      const wild = 0.012 * vector.length();
+      vector.x += random(-wild, wild);
+      vector.y += random(-wild, wild);
+      vector.z += random(-wild, wild);
+      vector3.lerpVectors(jet.at, at, t).addScaledVector(vector, flew);
+      const one = drop(vector3, vector, wide * random(0.8, 1.15));
+      if (jet.last?.alive && jet.last.number === jet.number) { one.before = jet.last; one.beforeNumber = jet.number; }
+      one.tears = random(0.16, 0.42);
+      one.owner = jet.owner ?? null;
+      jet.last = one;
+      jet.number = one.number;
+    }
+    jet.at.copy(at);
+    jet.speed.copy(speed);
+  }
+  const stopJet = (jet) => { jet.on = false; };
+
+  // --- bits of flesh and splinters of bone
+  const lump = new THREE.IcosahedronGeometry(1, 1), lumpAt = lump.attributes.position, shades = [];
+  const bumps = new Map();
+  for (let i = 0; i < lumpAt.count; i++) {
+    const key = [0, 1, 2].map((k) => lumpAt.getComponent(i, k).toFixed(2)).join();
+    if (!bumps.has(key)) bumps.set(key, [random(0.62, 1.2), Math.random()]);
+    const [far, tone] = bumps.get(key);
+    lumpAt.setXYZ(i, lumpAt.getX(i) * far, lumpAt.getY(i) * far * 0.62, lumpAt.getZ(i) * far);
+    if (tone > 0.86) shades.push(0.55, 0.30, 0.13);          // a bit of fat
+    else shades.push(0.20 + tone * 0.16, 0.006 + tone * 0.014, 0.006 + tone * 0.010);
+  }
+  lump.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+  lump.computeVertexNormals();
+  const splinter = new THREE.ConeGeometry(0.34, 2, 5).toNonIndexed();
+  splinter.computeVertexNormals();
+  const flesh = new THREE.InstancedMesh(lump, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0 }), MAX_BITS);
+  const bone = new THREE.InstancedMesh(splinter, new THREE.MeshStandardMaterial({ color: new THREE.Color(0.62, 0.42, 0.30), roughness: 0.42, metalness: 0 }), MAX_SPLINTERS);
+  const bits = [];
+  for (const [mesh, most] of [[flesh, MAX_BITS], [bone, MAX_SPLINTERS]]) {
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    for (let i = 0; i < most; i++) {
+      mesh.setMatrixAt(i, nothing);
+      bits.push({ mesh, i, alive: false, rests: false, at: new THREE.Vector3(), speed: new THREE.Vector3(), turn: new THREE.Quaternion(), axis: new THREE.Vector3(), spin: 0, size: 0, long: 1, wait: 0, slid: 0 });
+    }
+    scene.add(mesh);
+  }
+  let nextFlesh = 0, nextBone = 0;
+
+  /** Throws bits of flesh into the room, and splinters of bone. `big` is how big they are, in metres. */
+  function chunks(at, swing, outward, count, big = 0.012, splinters = 0) {
+    for (let k = 0; k < count + splinters; k++) {
+      const isBone = k >= count;
+      const one = isBone ? bits[MAX_BITS + (nextBone++ % MAX_SPLINTERS)] : bits[nextFlesh++ % MAX_BITS];
+      one.alive = true;
+      one.rests = false;
+      one.at.set(at.x + random(-0.02, 0.02), at.y + random(-0.02, 0.02), at.z + random(-0.02, 0.02));
+      one.speed.copy(swing).multiplyScalar(random(0.4, 2.6)).addScaledVector(outward, random(0.2, 1.7));
+      one.speed.x += random(-0.9, 0.9);
+      one.speed.y += random(0.2, 1.9);
+      one.speed.z += random(-0.9, 0.9);
+      one.axis.set(random(-1, 1), random(-1, 1), random(-1, 1)).normalize();
+      one.turn.setFromAxisAngle(one.axis, random(0, 6));
+      one.spin = random(4, 22);
+      one.size = isBone ? big * random(0.35, 0.8) : big * (0.35 + 0.9 * Math.random() ** 1.8);
+      one.long = isBone ? 1 : random(0.8, 1.9);
+      one.wait = random(0, 0.05);
+      one.slid = 0;
+    }
+  }
+
+  function moveBits(seconds) {
+    for (const one of bits) {
+      if (!one.alive || one.rests) continue;
+      one.speed.y -= GRAVITY * seconds;
+      one.at.addScaledVector(one.speed, seconds);
+      one.turn.premultiply(turned.setFromAxisAngle(one.axis, one.spin * seconds));
+      const { x, y, z } = one.at;
+      const onTable = y > TABLE.height - 0.1 && Math.abs(x - TABLE.x) < TABLE.width / 2 && Math.abs(z - TABLE.z) < TABLE.depth / 2;
+      const inside = Math.abs(x) < edge && Math.abs(z) < edge;
+      const low = (onTable ? TABLE.height : 0) + one.size * 0.45;
+      if (inside && y < low && one.speed.y < 0) {
+        const fell = -one.speed.y;
+        one.at.y = low;
+        if (fell > 0.9) { // it smacks down, bounces a bit, and leaves blood where it lands
+          mark(x, low - one.size * 0.45, z, one.size * random(4.5, 7), one.size * random(4.5, 7), random(0, 6.28), pick([1, 2, 8]));
+          one.speed.y = fell * random(0.10, 0.24);
+          one.spin *= 0.5;
+        } else one.speed.y = 0;
+        one.speed.x *= Math.exp(-seconds * 9) * 0.86;
+        one.speed.z *= Math.exp(-seconds * 9) * 0.86;
+        one.spin *= Math.exp(-seconds * 12);
+        if (one.speed.length() < 0.05) one.rests = true;
+      } else if (!inside && y < -4) one.alive = false;
+      else if ((one.wait -= seconds) < 0 && one.speed.length() > 0.8 && one.size > 0.007) { // it drips while it flies
+        one.wait = random(0.02, 0.07);
+        drop(one.at, vector.copy(one.speed).multiplyScalar(0.6), random(0.0014, 0.0028));
+      }
+      dummy.position.copy(one.at);
+      dummy.quaternion.copy(one.turn);
+      dummy.scale.set(one.size, one.size, one.size * one.long);
+      if (one.mesh === bone) dummy.scale.set(one.size, one.size * 1.5, one.size);
+      dummy.updateMatrix();
+      one.mesh.setMatrixAt(one.i, one.alive ? dummy.matrix : nothing);
+      one.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   // A fine red mist that hangs in the air for a moment.
@@ -501,13 +644,15 @@ void main() {
    * wide:    how far it spreads              sheets: liquid splashes      drops, dots: how many
    */
   const HITS = {
-    cut: { forward: 3.3, back: 1.3, wide: 0.75, sheets: 4, drops: 105, dots: 8, big: 1 },
+    cut: { forward: 3.3, back: 1.3, wide: 0.75, sheets: 5, drops: 120, dots: 9, big: 1.05 },
     stab: { forward: 0.7, back: 1.6, wide: 0.55, sheets: 2, drops: 40, dots: 3, big: 0.8 },
     pull: { forward: 0.2, back: 2.9, wide: 0.45, sheets: 3, drops: 95, dots: 6, big: 1.1 },    // the blade comes out again
     through: { forward: 3.6, back: 0, wide: 0.5, sheets: 3, drops: 75, dots: 6, big: 1 },       // it comes out at the other side
-    smash: { forward: 1.3, back: 1.5, wide: 1.5, sheets: 5, drops: 110, dots: 10, big: 1.0 },
+    smash: { forward: 1.3, back: 1.5, wide: 1.5, sheets: 6, drops: 125, dots: 11, big: 1.1 },
     punch: { forward: 1.7, back: 0.6, wide: 0.8, sheets: 2, drops: 38, dots: 4, big: 0.7 },
-    sever: { forward: 2.2, back: 2.0, wide: 1.1, sheets: 7, drops: 170, dots: 12, big: 1.15 },
+    sever: { forward: 2.2, back: 2.0, wide: 1.1, sheets: 8, drops: 180, dots: 13, big: 1.2 },
+    slit: { forward: 0.8, back: 2.2, wide: 0.5, sheets: 4, drops: 90, dots: 5, big: 1 },         // across his throat
+    cough: { forward: 1.5, back: 0, wide: 0.35, sheets: 0, drops: 26, dots: 3, big: 0.6 },        // out of his mouth
   };
 
   /** The burst when something hits him. `swing` is where the hit was going, `outward` away from his body. */
@@ -546,19 +691,40 @@ void main() {
   function pool(x, z, size, y = 0) {
     const same = pools.find((one) => one.y === y && Math.hypot(one.x - x, one.z - z) < one.size * 0.45);
     if (same) {
-      same.goal = Math.min(same.goal + size * 0.35, 2.1);
+      same.goal = Math.min(Math.hypot(same.goal, size * 0.75), 2.2);
       return same;
     }
-    const one = { x, y, z, size: 0.02, goal: size, quick: 0.2, turned: random(0, 6.28), age: 0, index: mark(x, y, z, 0.01, 0.01, 0, Math.random() < 0.6 ? 14 : 15) };
+    const one = { x, y, z, size: 0.02, goal: size, quick: 0.2, turned: random(0, 6.28), age: 0, index: mark(x, y, z, 0.01, 0.01, 0, pick(MARK.pools)) };
     pools.push(one);
-    if (pools.length > 14) pools.shift();
+    if (pools.length > 18) pools.shift();
     return one;
   }
 
   /** Something bloody slid over the floor from one place to another. */
-  function smear(from, to, width) {
+  function smear(from, to, width, much = 1) {
     const long = Math.hypot(to.x - from.x, to.z - from.z);
-    mark((from.x + to.x) / 2, 0, (from.z + to.z) / 2, width, long * 1.35 + 0.05, Math.atan2(to.x - from.x, to.z - from.z), 13);
+    mark((from.x + to.x) / 2, 0, (from.z + to.z) / 2, width, long * 1.35 + 0.05, Math.atan2(to.x - from.x, to.z - from.z), MARK.smear, null, much);
+  }
+
+  // How much blood lies where: many drops on the same spot flow together into a pool.
+  const wetness = new Map();
+  const spotOf = (x, z, y) => `${Math.round(x / 0.17)},${Math.round(z / 0.17)},${y > 0.1 ? 1 : 0}`;
+  function flowTogether(x, y, z, width) {
+    const key = spotOf(x, z, y);
+    const much = (wetness.get(key) ?? 0) + width * width;
+    wetness.set(key, much);
+    if (much < 0.075) return;
+    wetness.delete(key);
+    pool(x, z, y ? 0.2 : 0.3, y);
+  }
+  /** How much blood somebody steps in at a place, from 0 to 1. */
+  function wetAt(x, z) {
+    if (pools.some((one) => one.y === 0 && Math.hypot(one.x - x, one.z - z) < one.size * 0.36)) return 1;
+    return Math.min((wetness.get(spotOf(x, z, 0)) ?? 0) / 0.05, 0.8);
+  }
+  /** A bloody shoe leaves a print. `yaw` is where its toe points. */
+  function footprint(x, z, yaw, much, long = 0.31) {
+    mark(x, 0, z, long, long, yaw + Math.PI, MARK.print, null, 0.35 + 0.65 * much);
   }
 
   /** What a drop leaves on something flat. */
@@ -572,12 +738,13 @@ void main() {
     }
     // a pool takes it in
     const wet = pools.find((p) => p.y === y && Math.hypot(p.x - one.at.x, p.z - one.at.z) < p.size * 0.36);
-    if (wet) return void (wet.goal = Math.min(wet.goal + one.size * 0.55, 1.9));
+    if (wet) return void (wet.goal = Math.min(Math.hypot(wet.goal, one.size * 7.5), y ? 0.5 : 1.9));
     const width = 0.010 + one.size * random(9, 15);
+    flowTogether(one.at.x, y, one.at.z, width);
     const slant = flat / Math.max(down, 0.6);
     if (slant > 1.15) mark(one.at.x, y, one.at.z, width * 1.5, width * (1.6 + Math.min(slant * 0.45, 1.6)), turned, pick(slant > 2.2 ? [6, 7] : [4, 5]));
     else if (flat + down > 4.6 && one.size > 0.0026) mark(one.at.x, y, one.at.z, width * 2.5, width * 2.7, turned, pick([8, 9, 10]));
-    else mark(one.at.x, y, one.at.z, width * 1.7, width * 1.7 * (1 + slant * 0.4), turned, pick(down > 2.4 ? [1, 2, 3] : [0, 1]));
+    else mark(one.at.x, y, one.at.z, width * 1.7, width * 1.7 * (1 + slant * 0.4), turned, pick(down > 2.4 ? [1, 2, 2] : [0, 1]));
   }
 
   function hide(one, i) {
@@ -600,7 +767,7 @@ void main() {
       // does it hit somebody?
       if (i % 2 === turn && one.age > 0.07) {
         const from = one.old, to = one.at;
-        const hit = people.find((who) => who.catches(from, to, one));
+        const hit = people.find((who) => (who !== one.owner || one.age > 0.32) && who.catches(from, to, one)); // a jet first has to get away from him
         if (hit) { hide(one, i); continue; }
         one.old.copy(one.at);
       }
@@ -629,14 +796,24 @@ void main() {
       }
       if (y < -6) { hide(one, i); continue; }
       const speed = one.speed.length();
-      dummy.position.copy(one.at);
-      dummy.quaternion.setFromUnitVectors(FORWARD, vector.copy(one.speed).divideScalar(Math.max(speed, 0.001)));
-      const size = one.spray ? 0.0006 : one.size;
-      dummy.scale.set(size, size, size * (1 + Math.min(speed * 0.55, 4.2)));
+      const { before } = one;
+      const gap = before && before.alive && before.number === one.beforeNumber && one.age < one.tears ? vector.subVectors(before.at, one.at).length() : 9;
+      if (gap < 0.15 && gap > 0.0005) { // it still hangs on the drop before it
+        dummy.position.lerpVectors(one.at, before.at, 0.5);
+        dummy.quaternion.setFromUnitVectors(FORWARD, vector.divideScalar(gap));
+        const thin = one.size * (1 - 0.4 * one.age / one.tears) * (0.86 + 0.24 * Math.sin(one.number * 0.9)) * Math.min(Math.sqrt(0.034 / Math.max(gap, 0.012)), 1.2);
+        dummy.scale.set(thin, thin, gap * 0.80 + thin);
+      } else {
+        dummy.position.copy(one.at);
+        dummy.quaternion.setFromUnitVectors(FORWARD, vector.copy(one.speed).divideScalar(Math.max(speed, 0.001)));
+        const size = one.spray ? 0.0006 : one.size;
+        dummy.scale.set(size, size, size * (1 + Math.min(speed * 0.55, 4.2)));
+      }
       dummy.updateMatrix();
       drops.setMatrixAt(i, dummy.matrix);
     }
     drops.instanceMatrix.needsUpdate = true;
+    moveBits(seconds);
 
     bursts.forEach((one, i) => {
       one.age += seconds;
@@ -678,7 +855,8 @@ void main() {
   function warmUp() {
     // next to the baseplate and below it, where nobody sees it
     spray(new THREE.Vector3(0, -1.5, -floorSize / 2 - 6), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0), 0.3);
+    chunks(new THREE.Vector3(0, -1.5, -floorSize / 2 - 6), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0), 1, 0.01, 1);
   }
 
-  return { drop, spray, fling, pool, smear, mark, update, warmUp, pools };
+  return { drop, squirt, stopJet, spray, chunks, fling, pool, smear, footprint, wetAt, mark, update, warmUp, pools };
 }

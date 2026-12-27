@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 
 // The watch on your left wrist. Look at it and a scroll wheel appears above it, with all the weapons on one page and all the
-// enemies on the other. Turn it with the right thumbstick or with your right hand, and pick with the right trigger.
+// enemies on the other. Turn it with the right thumbstick or with your right hand, and pick with the right trigger, or by pinching.
 // Everything is in metres and seconds.
 const TALL = 0.036;            // one item on the wheel
 const WIDE = 0.150;
@@ -100,6 +100,8 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
   let pinned = false;          // opened with the button
   let flip = 1;                // from 0 to 1 when the page changes
   let message = '', messageFor = 0;
+  let real = false;            // you use your real hands, without controllers
+  let dragged = false;
   let held = true;             // the trigger has to be let go before it can pick something
   let pushing = 0, waiting = 0, sideways = false, button = false, touching = null, still = 0;
 
@@ -124,7 +126,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
     const { pen } = bottom;
     pen.fillStyle = DARK;
     pen.fillRect(0, 0, 512, 84);
-    const text = message || 'stick: turn    trigger: pick';
+    const text = message || (real ? 'pinch: pick    pinch and pull: turn' : 'stick: turn    trigger: pick');
     pen.fillStyle = message ? LIGHT : SOFT;
     pen.textAlign = 'center';
     pen.font = `600 ${fit(pen, text, 490, 32, 600)}px ${FONT}`;
@@ -166,7 +168,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
     const far = way.length();
     way.divideScalar(far);
     const faces = -out.dot(way);
-    if (!wanted) return far < 0.8 && faces > 0.6 && gaze.dot(way) > 0.8;
+    if (!wanted) return far < 0.8 && faces > 0.6 && gaze.dot(way) > (real ? 0.9 : 0.8); // you look at your bare hands a lot, so then you have to look right at it
     const atWatch = gaze.dot(way);
     const atWheel = gaze.dot(way.subVectors(board.position, eyes).normalize());
     return far < 1 && faces > 0.15 && Math.max(atWatch, atWheel) > 0.74;
@@ -212,6 +214,12 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
 
   function steer(seconds, stick) {
     const wheel = wheels[page];
+    // your real hand pulls the wheel
+    dragged = stick.drag != null;
+    if (dragged) {
+      wheel.at += stick.drag / TALL * 1.15;
+      wheel.goal = Math.round(wheel.at);
+    }
     // sideways: the other page
     if (Math.abs(stick.x) > 0.65 && Math.abs(stick.x) > Math.abs(stick.y) * 1.3) {
       if (!sideways) turnPage(stick.x < 0 ? 0 : 1);
@@ -264,10 +272,11 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
         if (wanted) held = true;
       }
       button = press;
+      if (!!stick.real !== real) { real = !!stick.real; drawBottom(); }
       if (!pinned) {
         const agrees = looking() === wanted;
         looked = agrees ? Math.min(looked + seconds * 4, 0) : looked + seconds;
-        if (looked > (wanted ? 0.35 : 0.2)) {
+        if (looked > (wanted ? 0.35 : real ? 0.35 : 0.2)) {
           wanted = !wanted;
           looked = 0;
           held = true;
@@ -293,7 +302,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
         steer(seconds, stick);
       }
       const before = wheel.chosen;
-      wheel.update(seconds, touching !== null);
+      wheel.update(seconds, touching !== null || dragged);
       if (wheel.chosen !== before) { // a click for every item that goes by
         buzz('right', 0.3, 14);
         buzz('left', 0.12, 12);
