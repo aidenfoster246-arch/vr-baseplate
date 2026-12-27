@@ -13,9 +13,23 @@ export function makeSound(head) {
   const lastOne = {}, lastTime = {};
   const at = new THREE.Vector3(), ahead = new THREE.Vector3(), turn = new THREE.Quaternion();
   const file = Promise.all([
-    fetch('./sounds/fight.ogg?v=16').then((answer) => answer.arrayBuffer()),
-    fetch('./sounds/fight.json?v=16').then((answer) => answer.json()),
+    fetch('./sounds/fight.ogg?v=17').then((answer) => answer.arrayBuffer()),
+    fetch('./sounds/fight.json?v=17').then((answer) => answer.json()),
   ]).catch((error) => { console.warn('No sound.', error); return null; });
+
+  const air = fetch('./sounds/air.ogg?v=17').then((answer) => answer.arrayBuffer()).catch(() => null);
+  /** Birds and a bit of wind, all around you, for as long as you play. */
+  async function startAir() {
+    const got = await air;
+    if (!got) return;
+    const loop = context.createBufferSource(), volume = context.createGain();
+    loop.buffer = await context.decodeAudioData(got);
+    loop.loop = true;
+    volume.gain.setValueAtTime(0, context.currentTime);
+    volume.gain.linearRampToValueAtTime(0.5, context.currentTime + 4);
+    loop.connect(volume).connect(context.destination);
+    loop.start();
+  }
 
   const sound = {
     get ready() { return !!picture; },
@@ -31,6 +45,7 @@ export function makeSound(head) {
         out.connect(context.destination);
         const got = await file;
         if (got) { picture = await context.decodeAudioData(got[0]); [, places] = got; }
+        startAir().catch((error) => console.warn('No birds.', error));
       } catch (error) { console.warn('No sound.', error); }
     },
     /** Plays one of the sounds of a kind at a place in the room. `loud` is 0 to 1, and `pitch` 1 is how it was recorded. */
@@ -38,6 +53,7 @@ export function makeSound(head) {
       const list = places[kind];
       if (!list || loud < 0.03) return;
       const now = context.currentTime;
+      if (kind === 'step' && playing > 9) return;            // more important things are going on
       if (playing >= MOST_AT_ONCE || now - (lastTime[kind] ?? -1) < APART) return;
       if (where && at.setFromMatrixPosition(head.matrixWorld).distanceTo(where) > FARTHEST) return;
       let i = Math.floor(Math.random() * list.length);

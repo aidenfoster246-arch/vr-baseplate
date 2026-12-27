@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=16';
+import { patch } from './looks.js?v=17';
 
 // Losing an arm or a leg without dying, and growing it back: first the bones, then the muscles, then the skin and the clothes.
 // Nothing is cut in the shapes. Every point knows how far along a limb it is, and the shader only shows it up to a certain place.

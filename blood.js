@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=16';
-import { NOISE } from './soak.js?v=16';
-import { TABLE } from './weapons.js?v=16';
+import { patch } from './looks.js?v=17';
+import { NOISE } from './soak.js?v=17';
+import { TABLE } from './weapons.js?v=17';
 
 // Blood you can see: open wounds, liquid that flies through the air, and what it leaves on everything it hits.
 const MAX_WOUNDS = 10;             // the ones you see around them in the skin,
@@ -337,6 +337,7 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
   const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 7, 5), new THREE.MeshStandardMaterial({ color: DROP_COLOR, roughness: 0.12, metalness: 0 }), MAX_DROPS);
   drops.frustumCulled = false;
   for (let i = 0; i < MAX_DROPS; i++) drops.setMatrixAt(i, nothing);
+  drops.count = 1;            // only the ones that are in the air are drawn
   scene.add(drops);
   const flying = Array.from({ length: MAX_DROPS }, () => ({ alive: false, at: new THREE.Vector3(), old: new THREE.Vector3(), speed: new THREE.Vector3(), size: 0, age: 0, spray: 0, number: 0, owner: null, before: null, beforeNumber: 0, tears: 0 }));
   let born = 0;
@@ -379,6 +380,7 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
   marks.renderOrder = 1;
   marks.receiveShadow = true;
   for (let i = 0; i < MAX_MARKS; i++) marks.setMatrixAt(i, nothing);
+  marks.count = 0;
   scene.add(marks);
   const pools = [];
   let nextMark = 0;
@@ -388,6 +390,7 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
     let i = nextMark;
     nextMark = (nextMark + 1) % MAX_MARKS;
     if (pools.some((one) => one.index === i)) { i = nextMark; nextMark = (nextMark + 1) % MAX_MARKS; }
+    if (i >= marks.count) marks.count = i + 1;
     dummy.position.set(x, y + (wall ? 0 : 0.0018 + (i % 70) * 0.00002), z);
     dummy.rotation.set(0, turned, 0);
     if (wall) dummy.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, wall).multiply(new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, turned));
@@ -734,15 +737,13 @@ void main() {
     else mark(one.at.x, y, one.at.z, width * 1.7, width * 1.7 * (1 + slant * 0.4), turned, pick(down > 2.4 ? [1, 2, 2] : [0, 1]));
   }
 
-  function hide(one, i) {
-    one.alive = false;
-    drops.setMatrixAt(i, nothing);
-  }
+  function hide(one) { one.alive = false; }
 
   function update(seconds) {
     time.value += seconds;
     turn = (turn + 1) % 2;
     const people = catchers();
+    let inAir = 0;
     for (let i = 0; i < MAX_DROPS; i++) {
       const one = flying[i];
       if (!one.alive) continue;
@@ -797,9 +798,15 @@ void main() {
         dummy.scale.set(size, size, size * (1 + Math.min(speed * 0.55, 4.2)));
       }
       dummy.updateMatrix();
-      drops.setMatrixAt(i, dummy.matrix);
+      drops.setMatrixAt(inAir++, dummy.matrix);
     }
-    drops.instanceMatrix.needsUpdate = true;
+    drops.count = inAir;
+    drops.visible = inAir > 0;
+    if (inAir) {
+      drops.instanceMatrix.clearUpdateRanges();
+      drops.instanceMatrix.addUpdateRange(0, inAir * 16);
+      drops.instanceMatrix.needsUpdate = true;
+    }
     moveBits(seconds);
 
     bursts.forEach((one, i) => {

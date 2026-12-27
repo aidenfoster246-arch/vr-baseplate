@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=16';
-import { makePersonLookReal, patch } from './looks.js?v=16';
-import { LONG_ENOUGH, alongArm, bonesOf, copyLook, keepOnly, outfitFor, skinTone } from './avatar.js?v=16';
-import { makeGloves } from './guns.js?v=16';
-import { makeLimbs } from './limbs.js?v=16';
-import { handFrame } from './realhands.js?v=16';
-import { JOINTS } from './body.js?v=16';
-import { flightHits, frame, middleOf } from './reach.js?v=16';
-import { Soak } from './soak.js?v=16';
+import { makeWounds } from './blood.js?v=17';
+import { makePersonLookReal, patch } from './looks.js?v=17';
+import { LONG_ENOUGH, alongArm, bonesOf, copyLook, keepOnly, outfitFor, skinTone } from './avatar.js?v=17';
+import { makeGloves } from './guns.js?v=17';
+import { makeLimbs } from './limbs.js?v=17';
+import { handFrame } from './realhands.js?v=17';
+import { JOINTS } from './body.js?v=17';
+import { flightHits, frame, middleOf } from './reach.js?v=17';
+import { Soak } from './soak.js?v=17';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -410,6 +410,7 @@ export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }
       const onFloor = going > 0.5 ? u < down * 0.5 : one.step >= 1;
       if (onFloor && !one.printed) {
         const x = going > 0.5 ? foot.x : one.at.x, z = going > 0.5 ? foot.z : one.at.z;
+        if (limbs.has(`leg_${s}`)) noise('step', v2.set(x, 0, z).clone(), going > 0.5 ? Math.min(0.20 + pace * 0.035, 0.5) : 0.13);
         if (one.wet > 0.12) blood().footprint(x, z, going > 0.5 ? yaw : one.yaw, one.wet, 0.30 * size);
         one.wet = Math.max((one.wet ?? 0) * 0.74, blood().wetAt(x, z));
       }

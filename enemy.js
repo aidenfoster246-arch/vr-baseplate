@@ -1,21 +1,21 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=16';
-import { Body } from './body.js?v=16';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=16';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=16';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=16';
-import { skinTone } from './avatar.js?v=16';
-import { makeGloves } from './guns.js?v=16';
-import { Gashes } from './gashes.js?v=16';
-import { makePersonLookReal } from './looks.js?v=16';
-import { Piece } from './piece.js?v=16';
-import { flightHits, frame, reachTo } from './reach.js?v=16';
-import { Rope, makeTube } from './rope.js?v=16';
-import { Soak } from './soak.js?v=16';
-import { makeLimbs } from './limbs.js?v=16';
-import { Shape } from './shape.js?v=16';
-import { ATTACKS, makeBrain } from './minotaur.js?v=16';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=16';
+import { makeWounds } from './blood.js?v=17';
+import { Body } from './body.js?v=17';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=17';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=17';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf } from './cutting.js?v=17';
+import { skinTone } from './avatar.js?v=17';
+import { makeGloves } from './guns.js?v=17';
+import { Gashes } from './gashes.js?v=17';
+import { makePersonLookReal } from './looks.js?v=17';
+import { Piece } from './piece.js?v=17';
+import { flightHits, frame, reachTo } from './reach.js?v=17';
+import { Rope, makeTube } from './rope.js?v=17';
+import { Soak } from './soak.js?v=17';
+import { makeLimbs } from './limbs.js?v=17';
+import { Shape } from './shape.js?v=17';
+import { ATTACKS, makeBrain } from './minotaur.js?v=17';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=17';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -252,8 +252,10 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
 
   makePersonLookReal(model, person.grime);
   body.add(model);
+  const tiny = [];             // what you only see from close by
   const layers = [];
   model.traverse((part) => {
+    if (part.isMesh && /Teeth|Eyelashes/.test(part.material.name)) tiny.push(part);
     if (part.isBone) bones[part.name] = part;
     if (!part.isMesh) return;
     part.frustumCulled = false;
@@ -3147,6 +3149,18 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     return false;
   }
 
+  /** You hear his shoes on the concrete. */
+  const lifted_ = { l: false, r: false }, ankle = homeOf('foot_l').y;
+  function footsteps(headAt) {
+    if (!isUp() || brain || Math.hypot(headAt.x - body.position.x, headAt.z - body.position.z) > 11) return;
+    for (const s of ['l', 'r']) {
+      if (!has(`foot_${s}`)) continue;
+      const { y } = place(`foot_${s}`, a);
+      if (y > ankle + 0.055 * size) lifted_[s] = true;
+      else if (lifted_[s] && y < ankle + 0.022 * size) { lifted_[s] = false; noise('step', a.clone(), Math.min(0.22 + Math.abs(pace) * 0.13, 0.6), 1 / size ** 0.5); }
+    }
+  }
+
   /** A bloody body that slides over the floor leaves a trail. */
   function trail() {
     if (isUp() && Math.abs(pace) > 0.1) { // bloody shoes leave prints
@@ -3200,6 +3214,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     }
 
     lived += seconds;
+    if (tiny.length) { const close = Math.hypot(headAt.x - body.position.x, headAt.z - body.position.z) < 2.8; for (const part of tiny) part.visible = close; }
     knocked -= seconds;
     if (isUp()) landed_ = state === 'waiting' || clock > 0.05 ? false : landed_;
     else if (!landed_ && place('pelvis', a).y < 0.34 * size) { landed_ = true; noise('fall', a, person.boss ? 1.6 : 0.9, person.boss ? 0.6 : 1); if (person.boss) { effects?.dust(a.x, a.z, 1.6); effects?.shake(1, body.position); } }
@@ -3262,6 +3277,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     wounds.update(seconds, blood, state !== 'dead', enemy);
     soak.update(seconds);
     trail();
+    footsteps(headAt);
     pump(seconds);
     if (!asleep && sinking === 0) moveGuts(seconds);
     limbs?.update(seconds);

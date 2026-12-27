@@ -21,12 +21,50 @@ const softLights = THREE.ShaderChunk.lights_physical_pars_fragment
 	vec3 irradiance = soft * sqrt(soft) * vec3(1.0, 0.97, 0.95) * directLight.color + dotNL * 0.12 * directLight.color;`)
   .replace(/directSpecular \+= irradiance \*/g, 'directSpecular += dotNL * directLight.color *');
 
-/** Skin: soft light, and a thin oily layer on top. */
-export function makeSkin(material) {
+// Things you only see from close by: the threads of cloth (photographed) and the pores and fine lines of skin.
+const loader = new THREE.TextureLoader(), details = {};
+function detail(name) {
+  if (details[name]) return details[name];
+  const texture = loader.load(`./textures/${name}.webp`);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return (details[name] = { value: texture });
+}
+/** How often a small picture of `wide` metres has to be repeated on a part, so it has its real size there. */
+function timesOn(mesh, wide) {
+  const { position, uv } = mesh.geometry.attributes, index = mesh.geometry.index?.array;
+  if (!index || !uv) return 30;
+  if (mesh.geometry.userData.uvSize) return mesh.geometry.userData.uvSize / wide;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  let real = 0, flat = 0;
+  for (let i = 0; i + 2 < index.length; i += 3 * Math.max(Math.floor(index.length / 3 / 700), 1)) {
+    const [x, y, z] = [index[i], index[i + 1], index[i + 2]];
+    a.fromBufferAttribute(position, x); b.fromBufferAttribute(position, y).sub(a); c.fromBufferAttribute(position, z).sub(a);
+    real += b.cross(c).length();
+    flat += Math.abs((uv.getX(y) - uv.getX(x)) * (uv.getY(z) - uv.getY(x)) - (uv.getX(z) - uv.getX(x)) * (uv.getY(y) - uv.getY(x)));
+  }
+  mesh.geometry.userData.uvSize = Math.sqrt(real / Math.max(flat, 1e-9));
+  return mesh.geometry.userData.uvSize / wide;
+}
+
+/** Skin: soft light, pores, and a thin oily layer on top. */
+export function makeSkin(material, mesh = null) {
   material.envMapIntensity = 1.0;
   material.normalScale?.set(0.9, 0.9);
+  const pores = detail('pores'), times = { value: mesh ? timesOn(mesh, 0.045) : 40 };
   patch(material, 'skin', (shader) => {
+    shader.uniforms.pores = pores;
+    shader.uniforms.poreTimes = times;
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D pores;\nuniform float poreTimes;\nvec3 pore;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+	pore = texture2D(pores, vMapUv * poreTimes).xyz;
+	diffuseColor.rgb *= mix(vec3(0.80, 0.72, 0.70), vec3(1.06), pore.z);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n	roughnessFactor = clamp(roughnessFactor * 1.12 - 0.14 * pore.z, 0.2, 1.0);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+#ifdef USE_NORMALMAP_TANGENTSPACE
+	normal = normalize(normal + tbn * vec3((pore.xy * 2.0 - 1.0) * 0.55, 0.0));
+#endif`)
       .replace(LIGHTS, softLights)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 	// thin parts and edges let a little light through
@@ -35,45 +73,15 @@ export function makeSkin(material) {
   });
 }
 
-let weave = null;
-/** A small picture of woven threads as bumps, drawn once. */
-function drawWeave() {
-  if (weave) return weave;
-  const size = 128;
-  const data = new Uint8Array(size * size * 4);
-  const height = (x, y) => {
-    const u = ((x + size) % size) / size * 16, v = ((y + size) % size) / size * 16;
-    const over = (Math.floor(u) + Math.floor(v)) % 2;
-    const across = Math.sin((over ? u : v) % 1 * Math.PI), along = Math.sin((over ? v : u) % 1 * Math.PI);
-    return Math.sqrt(across) * (0.65 + 0.35 * along);
-  };
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      data[i] = 128 + (height(x - 1, y) - height(x + 1, y)) * 110;
-      data[i + 1] = 128 + (height(x, y - 1) - height(x, y + 1)) * 110;
-      data[i + 2] = height(x, y) * 255;
-      data[i + 3] = 255;
-    }
-  }
-  weave = new THREE.DataTexture(data, size, size);
-  weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
-  weave.magFilter = THREE.LinearFilter;
-  weave.minFilter = THREE.LinearMipmapLinearFilter;
-  weave.generateMipmaps = true;
-  weave.anisotropy = 4;
-  weave.needsUpdate = true;
-  return weave;
-}
-
 /** Cloth: you can see the threads when you are close, its edges catch the light, and it has dirt and sweat on it. */
-export function makeCloth(material, grime = 0.4) {
+export function makeCloth(material, grime = 0.4, mesh = null) {
   material.envMapIntensity = 0.9;
   if (!material.normalMap) return;
   material.normalScale.set(1.25, 1.25);
-  const threads = { value: drawWeave() };
+  const threads = detail('fabric'), times = { value: mesh ? timesOn(mesh, 0.15) : 40 };
   patch(material, 'cloth', (shader) => {
     shader.uniforms.threads = threads;
+    shader.uniforms.threadTimes = times;
     shader.uniforms.grime = { value: grime };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vClothPosition;')
@@ -81,7 +89,8 @@ export function makeCloth(material, grime = 0.4) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform sampler2D threads;
-uniform float grime;
+uniform float grime, threadTimes;
+vec3 thread;
 varying vec3 vClothPosition;
 float clothHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float clothNoise(vec3 x) {
@@ -91,10 +100,10 @@ float clothNoise(vec3 x) {
              mix(mix(clothHash(i + vec3(0,0,1)), clothHash(i + vec3(1,0,1)), f.x), mix(clothHash(i + vec3(0,1,1)), clothHash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-	vec3 thread = texture2D(threads, vNormalMapUv * 62.0).xyz;
-	normal = normalize(normal + tbn * vec3((thread.xy * 2.0 - 1.0) * 0.55, 0.0));`)
+	normal = normalize(normal + tbn * vec3((thread.xy * 2.0 - 1.0) * 0.75, 0.0));`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-	diffuseColor.rgb *= 0.86 + 0.24 * texture2D(threads, vMapUv * 62.0).z;
+	thread = texture2D(threads, vMapUv * threadTimes).xyz;
+	diffuseColor.rgb *= 0.70 + 0.60 * thread.z;
 	{ // stains, more of them near the feet
 		float stain = clothNoise(vClothPosition * 9.0) * 0.6 + clothNoise(vClothPosition * 31.0) * 0.4;
 		float low = 1.0 - smoothstep(0.05, 0.75, vClothPosition.y);
@@ -112,8 +121,8 @@ export function makePersonLookReal(model, grime) {
     part.castShadow = part.receiveShadow = true;
     const look = part.material;
     part.morphTargetInfluences?.fill(0);
-    if (look.name === 'Skin' || look.name === 'Arms') makeSkin(look);
-    if (/Clothes/.test(look.name)) makeCloth(look, grime);
+    if (look.name === 'Skin' || look.name === 'Arms') makeSkin(look, part);
+    if (/Clothes/.test(look.name)) makeCloth(look, grime, part);
     if (look.name === 'Clothes') { // clothes win from skin that is only just under them
       look.polygonOffset = true;
       look.polygonOffsetFactor = -0.5;

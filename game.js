@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=16';
-import { makeCrowd } from './crowd.js?v=16';
-import { makeHands } from './hands.js?v=16';
-import { makeHealth } from './health.js?v=16';
-import { dress, makeAvatars } from './avatar.js?v=16';
-import { makeGuns } from './guns.js?v=16';
-import { makeHint } from './hint.js?v=16';
-import { makeMe } from './me.js?v=16';
-import { makeMenu } from './menu.js?v=16';
-import { makeOnline } from './online.js?v=16';
-import { EDGE_TURNED } from './enemy.js?v=16';
-import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=16';
+import { makeBlood } from './blood.js?v=17';
+import { makeCrowd } from './crowd.js?v=17';
+import { makeHands } from './hands.js?v=17';
+import { makeHealth } from './health.js?v=17';
+import { dress, makeAvatars } from './avatar.js?v=17';
+import { makeGuns } from './guns.js?v=17';
+import { makeHint } from './hint.js?v=17';
+import { makeMe } from './me.js?v=17';
+import { makeMenu } from './menu.js?v=17';
+import { makeOnline } from './online.js?v=17';
+import { EDGE_TURNED } from './enemy.js?v=17';
+import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=17';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=16';
-import { drawOnce, sendNext } from './smooth.js?v=16';
-import { makeSound } from './sound.js?v=16';
-import { makeSparks } from './sparks.js?v=16';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=16';
-import { SUN, makeWorld } from './world.js?v=16';
+import { makeRealHands } from './realhands.js?v=17';
+import { drawOnce, sendNext } from './smooth.js?v=17';
+import { makeSound } from './sound.js?v=17';
+import { makeSparks } from './sparks.js?v=17';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=17';
+import { SUN, makeWorld } from './world.js?v=17';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -467,6 +467,7 @@ function attack(tryOn) {
 }
 
 const touched = [], looking_ = new THREE.Vector3();
+let beats = 0, breaths = 0;
 function fight(seconds) {
   head.getWorldPosition(headAt);
 
@@ -561,6 +562,13 @@ function fight(seconds) {
       me.stain(hand.side, 'fist', 0.45 * power);
       buzz(hand.grip, 0.6 + 0.4 * power, 110);
     }
+  }
+
+  // badly hurt: you hear your own heart and your breath
+  const weak = health.knockedOut ? 0 : 1 - health.health / 45;
+  if (weak > 0 && renderer.xr.isPresenting) {
+    if ((beats -= seconds) < 0) { beats = 0.95 - 0.35 * weak; sound.play('heart', null, 0.35 + 0.6 * weak); }
+    if ((breaths -= seconds) < 0) { breaths = 2.6 - weak; sound.play('breath', null, 0.25 + 0.4 * weak); }
   }
 
   online.update(seconds);

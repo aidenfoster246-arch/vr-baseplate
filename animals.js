@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=16';
-import { Skewer, TABLE, keepOffTable } from './weapons.js?v=16';
+import { makeWounds } from './blood.js?v=17';
+import { Skewer, TABLE, keepOffTable } from './weapons.js?v=17';
 
 // The chicken and the snake. They can do everything the game expects of somebody who walks around: be hit, cut, stabbed, kicked, shot,
 // picked up and torn apart. Everything is in metres and seconds.

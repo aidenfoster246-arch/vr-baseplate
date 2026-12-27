@@ -1,11 +1,17 @@
 import * as THREE from 'three';
 
-// The world around you: sky, sunlight with shadows, worn concrete and the field behind it. Everything is in metres.
-export const SUN = new THREE.Vector3(0.445, 0.556, 0.702).normalize(); // where the sun is in the sky picture
+// The world around you: a photo of an old airfield, its evening sun with long shadows, and the worn concrete you stand on.
+// Everything is in metres.
+export const SUN = new THREE.Vector3(0.5197, 0.2445, 0.8187).normalize(); // where the sun is in the photo
+const EXPOSURE = 0.62;            // the photo was made with the same one (see README)
 const SKY_SIZE = 900;
 const SHADOW_AREA = 5.5;          // how far around the fight shadows are drawn
-const TILE = 4;                   // one picture of the ground is 4 by 4 metres
-const HAZE = new THREE.Color(0x9fa9a6);
+const TILE = 2;                    // one picture of the ground is this big
+const SLABS = 12;                 // and one of the joints and cracks
+const BEYOND = 14;                // the concrete goes on this far behind the wall, and fades into the photo
+const LOWEST = -22.5;             // the photo goes down to this many degrees below the horizon
+const LIFT = 1.3;                 // the photo is lifted this much at the horizon, so the trees stand on the ground
+const HAZE = new THREE.Color(0x8f9698);
 
 const loader = new THREE.TextureLoader();
 const pictures = {};              // the same picture is only loaded once, also when it is used twice
@@ -35,17 +41,18 @@ function picture(renderer, name, { color = true, repeat = 1, sharp = 8 } = {}) {
   return one.texture;
 }
 
-/** The sky is a photo-like picture on the inside of a big dome. */
+/** The photo is on the inside of a big ball around you. */
 function makeDome(material, size) {
-  const around = 96;
-  const down = 40;
+  const around = 96, down = 56;
   const position = [], uv = [], index = [];
+  const lowest = THREE.MathUtils.degToRad(LOWEST);
   for (let j = 0; j <= down; j++) {
+    const high = Math.PI / 2 + (lowest - Math.PI / 2) * (j / down), degrees = THREE.MathUtils.radToDeg(high);
+    const seen = degrees - LIFT * (1 - THREE.MathUtils.smoothstep(degrees, 0, 24));
     for (let i = 0; i <= around; i++) {
       const turn = (i / around) * Math.PI * 2 - Math.PI;
-      const height = (j / down) * Math.PI / 2 * (1032 / 1024); // the picture goes a tiny bit below the horizon
-      position.push(Math.sin(height) * Math.sin(turn) * size, Math.cos(height) * size, -Math.sin(height) * Math.cos(turn) * size);
-      uv.push(i / around, 1 - j / down);
+      position.push(Math.cos(high) * Math.sin(turn) * size, Math.sin(high) * size, -Math.cos(high) * Math.cos(turn) * size);
+      uv.push(i / around, 1 - Math.min((90 - seen) / (90 - LOWEST), 1));
     }
   }
   for (let j = 0; j < down; j++) {
@@ -63,17 +70,49 @@ function makeDome(material, size) {
   return dome;
 }
 
+/** Weeds that grow in the joints: a few hundred small tufts of grass in one part. */
+function makeWeeds(size) {
+  const blade = [], tint = [], index = [];
+  const color = new THREE.Color();
+  for (let b = 0; b < 6; b++) {
+    const angle = Math.random() * 6.28, far = Math.random() * 0.03, long = 0.03 + Math.random() * 0.07, lean = 0.02 + Math.random() * 0.06, wide = 0.0022 + Math.random() * 0.0022;
+    const x = Math.cos(angle), z = Math.sin(angle), at = blade.length / 3;
+    for (const [t, w] of [[0, 1], [0.5, 0.8], [1, 0]]) for (const side of w ? [-1, 1] : [0]) {
+      blade.push(x * (far + lean * t * t) - z * wide * w * side, long * t, z * (far + lean * t * t) + x * wide * w * side);
+      color.setHSL(0.18 + 0.05 * Math.random(), 0.35 + 0.2 * Math.random(), 0.05 + 0.10 * t);
+      tint.push(color.r, color.g, color.b);
+    }
+    index.push(at, at + 1, at + 2, at + 1, at + 3, at + 2, at + 2, at + 3, at + 4);
+  }
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(blade, 3));
+  shape.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(blade.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  shape.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  shape.setIndex(index);
+  const many = 420, weeds = new THREE.InstancedMesh(shape, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide, envMapIntensity: 0.9 }), many);
+  const one = new THREE.Object3D();
+  for (let i = 0; i < many; i++) {
+    const near = i < many * 0.55 ? 14 : size / 2 - 1;      // more of them where you begin
+    const along = (Math.random() * 2 - 1) * near, line = Math.round((Math.random() * 2 - 1) * near / 6 - 0.5) * 6 + 3, aside = line + (Math.random() + Math.random() - 1) * 0.06;
+    one.position.set(i % 2 ? along : aside, 0, i % 2 ? aside : along);
+    one.rotation.y = Math.random() * 6.28;
+    one.scale.setScalar(0.5 + Math.random() * 0.9);
+    one.updateMatrix();
+    weeds.setMatrixAt(i, one.matrix);
+  }
+  weeds.receiveShadow = true;
+  weeds.frustumCulled = false;
+  return weeds;
+}
+
 export function makeWorld(scene, renderer, size) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.72;
+  renderer.toneMappingExposure = EXPOSURE;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const world = { reflections: { value: null } };
-  const skyPicture = loader.load('./textures/sky.webp', () => {
-    lightFromSky();
-    world.onSky?.();
-  });
+  const skyPicture = loader.load('./textures/sky.webp', (texture) => renderer.initTexture(texture));
   skyPicture.colorSpace = THREE.SRGBColorSpace;
   skyPicture.wrapS = THREE.RepeatWrapping;
   skyPicture.generateMipmaps = false;
@@ -82,66 +121,75 @@ export function makeWorld(scene, renderer, size) {
   sky.renderOrder = -10;
   scene.add(sky);
 
-  /** The sky also lights everything: shadows turn blue-ish and metal mirrors the clouds. */
-  function lightFromSky() {
-    const around = new THREE.Scene();
-    around.add(makeDome(new THREE.MeshBasicMaterial({ map: skyPicture, side: THREE.DoubleSide, color: new THREE.Color(1.15, 1.18, 1.25) }), 400));
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.30, 0.285, 0.26) }));
-    ground.position.y = -6;
-    around.add(ground);
-    const sun = new THREE.Mesh(new THREE.SphereGeometry(16, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(70, 62, 50) }));
-    sun.position.copy(SUN).multiplyScalar(380);
-    around.add(sun);
+  // The photo also lights everything: shadows turn blue-ish, and metal and wet eyes mirror the trees and the clouds. Its light was
+  // measured with a camera, so it is right. The sun itself isn't in there, because that is a light of its own.
+  fetch('./textures/light.bin').then((answer) => answer.arrayBuffer()).then((numbers) => {
+    const around = new THREE.DataTexture(new Uint16Array(numbers), 256, 128, THREE.RGBAFormat, THREE.HalfFloatType);
+    around.mapping = THREE.EquirectangularReflectionMapping;
+    around.magFilter = around.minFilter = THREE.LinearFilter;
+    around.wrapS = THREE.RepeatWrapping;
+    around.colorSpace = THREE.LinearSRGBColorSpace;
+    around.needsUpdate = true;
     const maker = new THREE.PMREMGenerator(renderer);
-    world.reflections.value = maker.fromScene(around, 0, 1, 1000).texture;
+    world.reflections.value = maker.fromEquirectangular(around).texture;
     maker.dispose();
+    around.dispose();
     scene.environment = world.reflections.value;
-    scene.environmentIntensity = 0.95;
-  }
+    scene.environmentIntensity = 1;
+    world.onSky?.();
+  });
 
   // --- Sunlight. Its shadows follow the fight.
-  const sun = new THREE.DirectionalLight(0xffefda, 4.2);
+  const sun = new THREE.DirectionalLight(new THREE.Color(1, 0.80, 0.61), 6.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.012;
   sun.shadow.radius = 1.6;
-  Object.assign(sun.shadow.camera, { left: -SHADOW_AREA, right: SHADOW_AREA, top: SHADOW_AREA, bottom: -SHADOW_AREA, near: 1, far: 40 });
+  Object.assign(sun.shadow.camera, { left: -SHADOW_AREA, right: SHADOW_AREA, top: SHADOW_AREA, bottom: -SHADOW_AREA, near: 1, far: 60 });
   scene.add(sun, sun.target);
   const step = (SHADOW_AREA * 2) / 2048 * 16;
 
   // --- The ground
-  scene.fog = new THREE.Fog(HAZE, 60, 780);
-  const repeat = size / TILE;
-  const concrete = new THREE.MeshStandardMaterial({
-    map: picture(renderer, 'ground', { repeat }),
-    normalMap: picture(renderer, 'ground_normal', { repeat, color: false }),
-    roughnessMap: picture(renderer, 'ground_rough', { repeat, color: false, sharp: 4 }),
-    normalScale: new THREE.Vector2(1.1, 1.1),
-    envMapIntensity: 0.85,
-  });
-  // Big soft patches, so you don't see the same picture over and over.
-  concrete.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-{
-  vec3 big = texture2D(map, vMapUv * 0.083 + 0.31).rgb;
-  float patches = dot(big, vec3(0.333)) / 0.24;
-  diffuseColor.rgb *= mix(1.0, clamp(patches, 0.55, 1.45), 0.42);
-}`);
+  scene.fog = new THREE.Fog(HAZE, 40, 1400);
+  const joints = { value: picture(renderer, 'ground_joints', { color: false, sharp: 4 }) };
+  const makeConcrete = (repeat, options = {}) => {
+    const concrete = new THREE.MeshStandardMaterial({
+      map: picture(renderer, 'ground', { repeat }),
+      normalMap: picture(renderer, 'ground_normal', { repeat, color: false }),
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.93,
+      ...options,
+    });
+    concrete.onBeforeCompile = (shader) => {
+      shader.uniforms.joints = joints;
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPlate;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPlate = (modelMatrix * vec4(position, 1.0)).xz;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPlate;\nuniform sampler2D joints;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+  // Big soft patches, so you don't see the same picture over and over. Joints between the slabs, cracks, stains and weeds.
+  vec3 big = texture2D(map, vMapUv * 0.071 + 0.31).rgb, seam = texture2D(joints, vPlate / ${SLABS.toFixed(1)}).rgb;
+  float patches = dot(big, vec3(0.333)) / 0.132, far = texture2D(joints, vPlate / ${(SLABS * 4.3).toFixed(1)} + 0.4).b, light = dot(diffuseColor.rgb, vec3(0.333));
+  diffuseColor.rgb *= mix(1.0, clamp(patches, 0.5, 1.6), 0.5) * mix(0.62, 1.32, seam.b * 0.55 + far * 0.45);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.036, 0.031, 0.024), seam.r * 0.85);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.070, 0.082, 0.026) * (0.25 + light * 6.0), seam.g * seam.g * 0.9);`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness - 0.22 * (1.0 - seam.b) * (1.0 - seam.g);')
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(mix(normal, nonPerturbedNormal, seam.r * 0.5));');
+    };
+    return concrete;
   };
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), concrete);
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), makeConcrete(size / TILE));
   plate.receiveShadow = true;
-  scene.add(plate);
+  scene.add(plate, makeWeeds(size));
 
-  const field = new THREE.Mesh(
-    fieldShape(size * 0.47, SKY_SIZE * 0.98),
-    new THREE.MeshStandardMaterial({ map: picture(renderer, 'grass', { repeat: 120, sharp: 4 }), roughness: 1, envMapIntensity: 0.7 }),
-  );
-  field.position.y = -0.12;
-  scene.add(field);
+  // Behind the wall the concrete goes on, and fades into that of the photo.
+  const edge = edgeShape(size, BEYOND), further = makeConcrete(1, { transparent: true, vertexColors: true, depthWrite: false });
+  const ring = new THREE.Mesh(edge, further);
+  ring.renderOrder = -5;
+  scene.add(ring);
 
   // A low wall around the edge, so it's clear where the ground ends.
-  const wallMaterial = new THREE.MeshStandardMaterial({ map: picture(renderer, 'ground', { repeat: 1 }), normalMap: picture(renderer, 'ground_normal', { color: false }), roughness: 0.9 });
+  const wallMaterial = new THREE.MeshStandardMaterial({ map: picture(renderer, 'ground', { repeat: 1 }), normalMap: picture(renderer, 'ground_normal', { color: false }), roughness: 0.92, color: '#b9b4aa' });
   const wall = new THREE.InstancedMesh(wallShape(size), wallMaterial, 4);
   const place = new THREE.Object3D();
   for (let i = 0; i < 4; i++) {
@@ -156,7 +204,7 @@ export function makeWorld(scene, renderer, size) {
   world.follow = (point) => {
     if (world.level >= 2 && ++frame % world.level === 0) renderer.shadowMap.needsUpdate = true; // every second or third picture
     sun.target.position.set(Math.round(point.x / step) * step, 0, Math.round(point.z / step) * step);
-    sun.position.copy(sun.target.position).addScaledVector(SUN, 18);
+    sun.position.copy(sun.target.position).addScaledVector(SUN, 26);
     sky.position.set(point.x, 0, point.z);
   };
   world.sun = sun;
@@ -181,18 +229,19 @@ export function makeWorld(scene, renderer, size) {
   return world;
 }
 
-/** The field is a ring around the concrete, in rows that get wider further away. */
-function fieldShape(from, to) {
-  const shape = new THREE.RingGeometry(0, 1, 72, 9).rotateX(-Math.PI / 2);
-  const at = shape.attributes.position, uv = shape.attributes.uv;
-  for (let i = 0; i < at.count; i++) {
-    const row = Math.hypot(at.getX(i), at.getZ(i));
-    const angle = ((i % 73) / 72) * Math.PI * 2;
-    const far = from * (to / from) ** row;
-    at.setXYZ(i, Math.cos(angle) * far, 0, Math.sin(angle) * far);
-    uv.setXY(i, Math.cos(angle) * far / (2 * to) + 0.5, Math.sin(angle) * far / (2 * to) + 0.5);
+/** A strip around the plate that you can see through more and more. */
+function edgeShape(size, wide) {
+  const near = size / 2, far = near + wide, position = [], normal = [], uv = [], color = [], index = [];
+  for (const [reach, solid] of [[near, 1], [near + wide * 0.3, 1], [far, 0]]) for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    position.push(x * reach, 0, z * reach); normal.push(0, 1, 0); uv.push((x * reach + near) / TILE, (near - z * reach) / TILE); color.push(1, 1, 1, solid);
   }
-  shape.computeBoundingSphere();
+  for (let k = 0; k < 2; k++) for (let i = 0; i < 4; i++) { const a = k * 4 + i, b = k * 4 + (i + 1) % 4; index.push(a, b, a + 4, b, b + 4, a + 4); }
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  shape.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  shape.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  shape.setAttribute('color', new THREE.Float32BufferAttribute(color, 4));
+  shape.setIndex(index.flatMap((_, i) => (i % 3 === 0 ? [index[i], index[i + 2], index[i + 1]] : [])));
   return shape;
 }
 
