@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=12';
-import { makePersonLookReal, patch } from './looks.js?v=12';
-import { handFrame } from './realhands.js?v=12';
-import { flightHits, frame, middleOf } from './reach.js?v=12';
-import { Soak } from './soak.js?v=12';
+import { makeWounds } from './blood.js?v=13';
+import { makePersonLookReal, patch } from './looks.js?v=13';
+import { handFrame } from './realhands.js?v=13';
+import { flightHits, frame, middleOf } from './reach.js?v=13';
+import { Soak } from './soak.js?v=13';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -426,7 +426,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
         side.tracked = !!side.grip?.visible && side.grip.userData.connected !== false;
         if (!side.tracked) continue;
         side.grip.updateWorldMatrix(true, false);
-        m1.multiplyMatrices(side.grip.matrixWorld, side.hold);
+        m1.multiplyMatrices(side.grip.userData.carried ?? side.grip.matrixWorld, side.hold); // with a heavy weapon your hand stays at its handle
         side.hand.setFromMatrixPosition(m1);
         side.turn.setFromRotationMatrix(m1).multiply(q4.copy(restTurn[`hand_${side.s}`]).invert());
         side.gripTurn ??= new THREE.Quaternion();

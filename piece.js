@@ -21,6 +21,7 @@ export class Piece {
     this.links = [];
     this.parts = [];
     this.holds = [];
+    this.caps = [];           // the raw flesh on its ends: { model, bone }
     this.left = 0;
     this.still = 0;
     this.age = 0;

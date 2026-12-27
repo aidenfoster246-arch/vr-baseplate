@@ -103,7 +103,7 @@ function whereIsWhat(mesh) {
   const { uv, skinIndex, skinWeight } = mesh.geometry.attributes;
   const boxes = {};
   const names = mesh.skeleton.bones.map((bone) => bone.name.replace(/_twist/, '').replace(/^(index|middle|ring|pinky|thumb)_0\d/, 'hand').replace('ball', 'foot').replace(/^clavicle_[lr]/, 'spine_03'));
-  const count = mesh.userData.used ?? uv.count;
+  const count = mesh.userData.room?.used ?? uv.count;
   for (let i = 0; i < count; i++) {
     const u = uv.getX(i), v = uv.getY(i);
     for (let k = 0; k < 4; k++) {

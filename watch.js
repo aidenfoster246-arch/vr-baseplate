@@ -153,7 +153,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
 
   function pick() {
     const wheel = wheels[page];
-    const text = picked(page, pages[page].items[wheel.chosen]);
+    const text = picked(page, wheel.items[wheel.chosen]);
     if (text) say(text);
     buzz('right', 0.8, 70);
     buzz('left', 0.4, 50);
@@ -307,7 +307,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
         buzz('right', 0.3, 14);
         buzz('left', 0.12, 12);
         still = 0;
-      } else if ((still += seconds) > 0.15 && still - seconds <= 0.15) pointed(page, pages[page].items[wheel.chosen]);
+      } else if ((still += seconds) > 0.15 && still - seconds <= 0.15) pointed(page, wheel.items[wheel.chosen]);
     },
   };
 }
@@ -332,23 +332,32 @@ function fit(pen, text, wide, most, weight) {
   return size;
 }
 
+const SLOTS = 15;             // how many items fit around the wheel at once. With more, they change at the back, where you don't see it
+
 /** A wheel with one item next to the other all the way round. */
-function makeWheel({ items, sheet, across, cell }) {
-  const count = items.length;
-  const step = Math.PI * 2 / count;
+function makeWheel(page) {
+  let { items } = page;
+  const { sheet, across, cell } = page;
+  const step = Math.PI * 2 / SLOTS;
   const radius = TALL / 2 / Math.tan(step / 2);
-  const { canvas, texture, pen } = picture(1024, 1024);
-  pen.fillStyle = DARK;
-  pen.fillRect(0, 0, canvas.width, canvas.height);
+  const rows = Math.ceil(Math.max(items.length, page.most ?? 0) / 2);
+  const { canvas, texture, pen } = picture(1024, rows * 128);
 
   const drawItem = (image) => (item, i) => {
     const x = (i % 2) * 512, y = Math.floor(i / 2) * 128;
+    pen.fillStyle = DARK;
+    pen.fillRect(x, y, 512, 128);
     pen.fillStyle = PLATE;
     pen.fillRect(x + 3, y + 5, 506, 118);
     pen.textAlign = 'left';
-    const [wide, tall] = cell;
+    const [wide, tall] = cell ?? [1, 1];
     const from = image && [(i % across) * wide, Math.floor(i / across) * tall, wide, tall];
-    if (item.bars) { // somebody: his face, his name, and how strong he is
+    if (item.big) { // a number or a letter
+      pen.textAlign = 'center';
+      pen.fillStyle = INK;
+      pen.font = `800 88px ${FONT}`;
+      pen.fillText(item.name, x + 256, y + 96);
+    } else if (item.bars) { // somebody: his face, his name, and how strong he is
       if (image) pen.drawImage(image, ...from, x + 8, y + 9, 110, 110);
       pen.fillStyle = INK;
       pen.font = `700 ${fit(pen, item.name, 366, 42, 700)}px ${FONT}`;
@@ -364,40 +373,56 @@ function makeWheel({ items, sheet, across, cell }) {
         pen.fillRect(at, y + 96, 108 * amount, 11);
       });
     } else {
+      const room = sheet ? 218 : 470;
       if (image) pen.drawImage(image, ...from, x + 246, y + 21, 258, 258 * tall / wide);
-      pen.fillStyle = INK;
-      pen.font = `700 ${fit(pen, item.name, 218, 39, 700)}px ${FONT}`;
+      pen.fillStyle = item.on ? LIGHT : INK;
+      pen.font = `700 ${fit(pen, item.name, room, 39, 700)}px ${FONT}`;
       pen.fillText(item.name, x + 18, y + 60);
       pen.fillStyle = SOFT;
-      pen.font = `500 ${fit(pen, item.note, 226, 27, 500)}px ${FONT}`;
-      pen.fillText(item.note, x + 18, y + 97);
+      pen.font = `500 ${fit(pen, item.note ?? '', room, 27, 500)}px ${FONT}`;
+      pen.fillText(item.note ?? '', x + 18, y + 97);
     }
   };
-  items.forEach(drawItem(null));
-  const image = new Image();
-  image.onload = () => { items.forEach(drawItem(image)); texture.needsUpdate = true; };
-  image.src = sheet;
+  let image = null;
+  if (sheet) {
+    const loading = new Image();
+    loading.onload = () => { image = loading; items.forEach(drawItem(image)); texture.needsUpdate = true; };
+    loading.src = sheet;
+  }
 
   // the items, bent around the wheel
   const places = [], ways = [], uvs = [], corners = [];
-  items.forEach((item, i) => {
-    const x = (i % 2) * 512, y = Math.floor(i / 2) * 128;
+  for (let i = 0; i < SLOTS; i++) {
     for (let k = 0; k <= 4; k++) {
       const angle = -(i * step) + (0.5 - k / 4) * step;
       for (const side of [0, 1]) {
         places.push((side - 0.5) * WIDE, Math.sin(angle) * radius, Math.cos(angle) * radius);
         ways.push(0, Math.sin(angle), Math.cos(angle));
-        uvs.push((x + side * 512) / 1024, 1 - (y + k / 4 * 128) / 1024);
+        uvs.push(0, 0);
       }
       const n = i * 10 + k * 2;
       if (k < 4) corners.push(n, n + 2, n + 1, n + 1, n + 2, n + 3);
     }
-  });
+  }
   const shape = new THREE.BufferGeometry();
   shape.setAttribute('position', new THREE.Float32BufferAttribute(places, 3));
   shape.setAttribute('normal', new THREE.Float32BufferAttribute(ways, 3));
   shape.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   shape.setIndex(corners);
+  let turnedTo = null;
+  /** Puts the right items on the wheel around the one in the middle. */
+  function fill(middle) {
+    turnedTo = middle;
+    const { uv } = shape.attributes;
+    for (let n = middle - 7; n <= middle + 7; n++) {
+      const slot = THREE.MathUtils.euclideanModulo(n, SLOTS), i = THREE.MathUtils.euclideanModulo(n, items.length);
+      const x = (i % 2) * 512, y = Math.floor(i / 2) * 128;
+      for (let k = 0; k <= 4; k++) for (const side of [0, 1]) uv.setXY(slot * 10 + k * 2 + side, (x + side * 512) / canvas.width, 1 - (y + k / 4 * 128) / canvas.height);
+    }
+    uv.needsUpdate = true;
+  }
+  items.forEach(drawItem(null));
+  fill(0);
   const look = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false, fog: false });
   look.onBeforeCompile = (shader) => { // it gets darker where it turns away from you
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float vFront;')
@@ -429,7 +454,16 @@ function makeWheel({ items, sheet, across, cell }) {
   const one = {
     group, step, radius, at: 0, goal: 0, speed: 0,
     /** The number of the item in the middle. */
-    get chosen() { return THREE.MathUtils.euclideanModulo(Math.round(one.at), count); },
+    get chosen() { return THREE.MathUtils.euclideanModulo(Math.round(one.at), items.length); },
+    get items() { return items; },
+    /** Other items on the same wheel. */
+    set(list, keep = false) {
+      items = list;
+      items.forEach(drawItem(image));
+      texture.needsUpdate = true;
+      if (!keep) one.at = one.goal = one.speed = 0;
+      fill(Math.round(one.at));
+    },
     update(seconds, touched) {
       if (!touched) {
         one.speed = 0;
@@ -437,6 +471,7 @@ function makeWheel({ items, sheet, across, cell }) {
         if (Math.abs(one.at - one.goal) < 0.002) one.at = one.goal;
       }
       wheel.rotation.x = -one.at * step;
+      if (Math.round(one.at) !== turnedTo) fill(Math.round(one.at));
     },
   };
   return one;

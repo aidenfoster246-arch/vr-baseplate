@@ -37,21 +37,25 @@ export function getReadyToCut(mesh) {
   shape.boundingBox = new THREE.Box3(new THREE.Vector3(-2, -2, -2), new THREE.Vector3(2, 3, 2));
   old.dispose();
   mesh.geometry = shape;
-  mesh.userData.used = count;
+  mesh.userData.room = { used: count }; // how many corners are in use. Parts that come off share it, because they share the corners
 }
 
 /**
  * Cuts one mesh. `beyond` has the numbers of the bones past the cut, `bone` the number of the bone that is cut,
  * and the cut goes through `point` with `way` pointing to the part that comes off (both in the rest pose).
  * Takes that part out of the mesh and returns the triangles of it, or null. Adds points on the cut edge to `edge`.
+ * `bone` can be a set of bones. With `split` = { below, above } both halves stay in this mesh: everything on the far side moves
+ * along with bone number `above`, unless it already belongs to a bone past the cut, and the rest with `below`.
  */
-export function cutMesh(mesh, beyond, bone, point, way, edge) {
+export function cutMesh(mesh, beyond, bone, point, way, edge, split = null) {
   const shape = mesh.geometry;
   const at = shape.attributes.position.array;
   const { array: joints } = shape.attributes.skinIndex;
   const weights = shape.attributes.skinWeight;
   const one = weights.normalized ? 1 / (weights.array.constructor === Uint8Array ? 255 : 65535) : 1;
-  const used = mesh.userData.used;
+  const { room } = mesh.userData;
+  const used = room.used;
+  const here_ = bone instanceof Set ? bone : new Set([bone]);
   const side = new Float32Array(used + SPARE).fill(-1);
   let any = false;
   for (let i = 0; i < used; i++) {
@@ -60,7 +64,7 @@ export function cutMesh(mesh, beyond, bone, point, way, edge) {
     for (let k = i * 4; k < i * 4 + 4; k++) {
       const weight = weights.array[k] * one;
       if (weight <= 0) continue;
-      if (joints[k] === bone) here += weight;
+      if (here_.has(joints[k])) here += weight;
       else if (beyond.has(joints[k])) far += weight;
     }
     if (far + here < 0.35) continue;
@@ -75,13 +79,14 @@ export function cutMesh(mesh, beyond, bone, point, way, edge) {
   const stay = [];
   const off = [];
   const made = new Map();
-  const corner = (i, j) => {
-    const key = i < j ? i * 131072 + j : j * 131072 + i;
+  const corner = (i, j, far = 0) => {
+    const key = (i < j ? i * 131072 + j : j * 131072 + i) * 2 + (split ? far : 0);
     let n = made.get(key);
     if (n === undefined) {
-      n = mesh.userData.used;
-      if (n >= side.length) return i; // no room left
-      mesh.userData.used += 1;
+      n = room.used;
+      if (n >= side.length || (n + 1) * 3 > at.length) return i; // no room left
+      room.used += 1;
+      if (split) side[n] = far ? 0.001 : -0.001;
       const t = side[i] / (side[i] - side[j]);
       for (const [name, { array, itemSize }] of Object.entries(shape.attributes)) {
         const whole = name === 'skinIndex' || name === 'skinWeight'; // these can't be mixed
@@ -91,7 +96,7 @@ export function cutMesh(mesh, beyond, bone, point, way, edge) {
         }
       }
       made.set(key, n);
-      edge.push(new THREE.Vector3().fromArray(at, n * 3));
+      if (!far) edge.push(new THREE.Vector3().fromArray(at, n * 3));
     }
     return n;
   };
@@ -104,19 +109,40 @@ export function cutMesh(mesh, beyond, bone, point, way, edge) {
       // turn it so the corner that is alone comes first
       const alone = three.findIndex((i) => (side[i] > 0) === (over === 1));
       const [p, q, r] = [three[alone], three[(alone + 1) % 3], three[(alone + 2) % 3]];
-      const pq = corner(p, q), pr = corner(p, r);
       const [tip, rest] = over === 1 ? [off, stay] : [stay, off];
+      const pq = corner(p, q, over === 1 ? 1 : 0), pr = corner(p, r, over === 1 ? 1 : 0);
       tip.push(p, pq, pr);
-      rest.push(pq, q, r, pq, r, pr);
+      const qp = split ? corner(p, q, over === 1 ? 0 : 1) : pq, rp = split ? corner(p, r, over === 1 ? 0 : 1) : pr;
+      rest.push(qp, q, r, qp, r, rp);
     }
   }
-  index.set(stay);
+  if (split) {
+    // every half only listens to its own bones from now on
+    const lower = new Set([...here_, split.below]);
+    for (const i of new Set([...stay, ...off])) {
+      const far = side[i] > 0;
+      for (let k = i * 4; k < i * 4 + 4; k++) {
+        if (weights.array[k] === 0) continue;
+        if (far ? !beyond.has(joints[k]) : beyond.has(joints[k]) || (here_.has(joints[k]) && joints[k] !== split.below)) joints[k] = far ? split.above : split.below;
+      }
+    }
+    lower.clear();
+    if (stay.length + off.length <= index.length) {
+      index.set(stay);
+      index.set(off, stay.length);
+      shape.setDrawRange(0, stay.length + off.length);
+    }
+    for (const attribute of [shape.attributes.skinIndex]) { attribute.clearUpdateRanges(); attribute.needsUpdate = true; }
+  } else {
+    if (stay.length > index.length) stay.length = index.length;
+    index.set(stay);
+    shape.setDrawRange(0, stay.length);
+  }
   shape.index.needsUpdate = true;
-  shape.setDrawRange(0, stay.length);
-  const added = mesh.userData.used - used;
+  const added = room.used - used;
   if (added > 0) {
     for (const attribute of Object.values(shape.attributes)) {
-      attribute.clearUpdateRanges();
+      if (split && attribute === shape.attributes.skinIndex) continue; // all of it goes anyway
       attribute.addUpdateRange(used * attribute.itemSize, added * attribute.itemSize);
       attribute.needsUpdate = true;
     }
@@ -128,9 +154,13 @@ export function cutMesh(mesh, beyond, bone, point, way, edge) {
 export function pieceOf(mesh, triangles, skeleton) {
   const shape = new THREE.BufferGeometry();
   for (const [name, attribute] of Object.entries(mesh.geometry.attributes)) shape.setAttribute(name, attribute);
-  shape.setIndex(new THREE.BufferAttribute(new (mesh.geometry.index.array.constructor)(triangles), 1));
+  const index = new (mesh.geometry.index.array.constructor)(triangles.length + 900); // room for when it is cut again
+  index.set(triangles);
+  shape.setIndex(new THREE.BufferAttribute(index, 1));
+  shape.setDrawRange(0, triangles.length);
   const piece = new THREE.SkinnedMesh(shape, mesh.material);
   piece.bind(skeleton, new THREE.Matrix4());
+  piece.userData.room = mesh.userData.room;
   piece.frustumCulled = false;
   piece.castShadow = mesh.castShadow;
   piece.receiveShadow = true;

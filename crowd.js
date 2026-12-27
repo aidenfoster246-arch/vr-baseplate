@@ -1,17 +1,19 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeEnemy } from './enemy.js?v=12';
-import { PEOPLE } from './people.js?v=12';
+import { countModels } from './gashes.js?v=13';
+import { makeEnemy } from './enemy.js?v=13';
+import { PEOPLE } from './people.js?v=13';
 
 // Everyone you fight. Nobody comes by himself: you pick them on your watch. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
 const STEPS_BACK = 8;         // how far away they start again after you were knocked out
 const PICKED_FROM = 4.5;      // how far away somebody you picked appears
-const MOST = 3;               // how many can be alive at once, so the headset can keep up
+const MOST = 6;               // how many can be alive at once, so the headset can keep up
 const APART = 0.75;           // they don't stand closer together than this
 
 export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer }) {
   const loader = new GLTFLoader();
+  countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
   loader.loadAsync('./models/gore.glb').then(({ scene: models }) => { gore = models; });
   const bodies = [];          // the ones that are lying on the floor

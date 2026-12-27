@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=12';
+import { TABLE } from './weapons.js?v=13';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;
@@ -37,12 +37,15 @@ export class Body {
     this.holds = [];          // { a, b, t, at, power }: a place on his body that follows a point in the room
     this.left = 0;
     this.still = 0;
+    this.light = 1;           // less than 1: he is easier to lift
+    this.broken = {};         // 'l' and 'r' arms and legs that bend every way: { arm_l: true, leg_r: true }
+    this.halved = false;
     this.folded = false;      // his hands are at his own throat, so his elbows point down and to the front
     this.turns = Object.fromEntries(ORDER.map((name) => [name, new THREE.Quaternion()]));
     for (const [name, bone, thick, weight] of JOINTS) {
       const home = new THREE.Vector3().setFromMatrixPosition(rest[bone]);
       if (name === 'top') home.y += HEAD_TOP * size;
-      const point = { name, bone, home, at: new THREE.Vector3(), old: new THREE.Vector3(), goal: new THREE.Vector3(), anim: new THREE.Vector3(), thick: thick * size, loose: 1 / weight, on: true, strong: 1 };
+      const point = { name, bone, home, at: new THREE.Vector3(), old: new THREE.Vector3(), goal: new THREE.Vector3(), anim: new THREE.Vector3(), thick: thick * size, loose: 1 / weight, on: true, strong: 1, whole: 1 };
       this.points[name] = point;
       this.list.push(point);
     }
@@ -120,8 +123,8 @@ export class Body {
       moving = Math.max(moving, v1.lengthSq());
       p.old.copy(p.at);
       p.at.add(v1);
-      const pull = muscle * p.strong;
-      p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(pull * 1.4, 1));
+      const pull = muscle * p.strong * p.whole;
+      p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(pull * 1.4, 1)) * this.light;
       if (pull > 0) p.at.lerp(p.goal, pull * pull * 0.42);
     }
     for (let round = 0; round < ROUNDS; round++) {
@@ -177,8 +180,8 @@ export class Body {
     const P = this.points;
     this.frontOf(v3);
     for (const s of ['l', 'r']) {
-      if (P['ankle_' + s].on && P['knee_' + s].on) this.keepSide(P['hip_' + s], P['knee_' + s], P['ankle_' + s], v3, 1);
-      if (!this.folded && P['wrist_' + s].on && P['elbow_' + s].on) this.keepSide(P['shoulder_' + s], P['elbow_' + s], P['wrist_' + s], v3, -1);
+      if (!this.broken['leg_' + s] && P['ankle_' + s].on && P['knee_' + s].on) this.keepSide(P['hip_' + s], P['knee_' + s], P['ankle_' + s], v3, 1);
+      if (!this.folded && !this.broken['arm_' + s] && P['wrist_' + s].on && P['elbow_' + s].on) this.keepSide(P['shoulder_' + s], P['elbow_' + s], P['wrist_' + s], v3, -1);
     }
   }
 
@@ -186,7 +189,7 @@ export class Body {
   frontOf(target) {
     const P = this.points;
     v1.subVectors(P.shoulder_l.at, P.shoulder_r.at);
-    v2.subVectors(P.neck.at, P.pelvis.at);
+    v2.subVectors(P.neck.at, this.halved ? P.chest.at : P.pelvis.at);
     return target.crossVectors(v1, v2).normalize();
   }
 
@@ -217,14 +220,51 @@ export class Body {
     p.old.z += (p.at.z - p.old.z) * 0.16;
   }
 
+  /** A bone breaks: from there on he can't use it any more, and it bends every way. `part` is arm_l, arm_r, leg_l, leg_r or spine. */
+  snap(part) {
+    this.broken[part] = true;
+    const [kind, s] = part.split('_');
+    const limp = kind === 'arm' ? ['wrist_' + s, 'fingers_' + s] : kind === 'leg' ? ['ankle_' + s, 'toes_' + s] : ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'ankle_l', 'ankle_r', 'toes_l', 'toes_r'];
+    for (const name of limp) this.points[name].whole = 0.03;
+    if (kind !== 'spine') this.points[(kind === 'arm' ? 'elbow_' : 'knee_') + s].whole = 0.4;
+    for (const link of this.links) { // nothing stops it from folding any more
+      if (link.only && ((kind === 'arm' && [link.a.name, link.b.name].join() === `shoulder_${s},wrist_${s}`) || (kind === 'leg' && [link.a.name, link.b.name].join() === `hip_${s},ankle_${s}`))) link.on = false;
+      const across = /pelvis|hip/.test(link.a.name) !== /pelvis|hip/.test(link.b.name) && TORSO.includes(link.a.name) && TORSO.includes(link.b.name);
+      if (kind === 'spine' && across) { link.stiff = 0.3; link.least = 0.42; }
+    }
+  }
+
+  /** He is cut in half. `low` and `high` are the two ends in the rest pose, on the bones `lowBone` and `highBone`. */
+  halve(low, high, lowBone, highBone) {
+    const isLow = (name) => /pelvis|hip|knee|ankle|toes/.test(name);
+    for (const link of this.links) if (isLow(link.a.name) !== isLow(link.b.name)) link.on = false;
+    for (const [name, home, bone, tied] of [['waist_low', low, lowBone, ['pelvis', 'hip_l', 'hip_r']], ['waist_high', high, highBone, ['chest', 'neck', 'shoulder_l', 'shoulder_r']]]) {
+      const end = home.clone().applyMatrix4(this.inverse(bone));
+      const at = end.clone().applyMatrix4(this.bones[bone].matrixWorld);
+      const near = this.points[tied[0]];
+      const point = { name, bone, home: home.clone(), end, at, old: at.clone().sub(near.at).add(near.old), goal: at.clone(), anim: at.clone(), thick: 0.11 * this.size, loose: 1 / 4, on: true, strong: 0, whole: 1 };
+      this.points[name] = point;
+      this.list.push(point);
+      for (const other of tied) this.links.push({ a: point, b: this.points[other], long: home.distanceTo(this.points[other].home), stiff: 1, least: 1, on: true });
+    }
+    this.halved = true;
+    this.highBone = highBone;
+    this.still = 0;
+  }
+
   /** Puts the bones where the joints are. `amount` mixes between the animation (0) and the physics (1). */
   pose(amount) {
     const P = this.points;
     const D = this.turns;       // how far each bone has turned away from the animation
-    this.torso(P.hip_l, P.hip_r, P.pelvis, P.chest, D.pelvis);
+    this.torso(P.hip_l, P.hip_r, P.pelvis, this.halved ? P.waist_low : P.chest, D.pelvis);
     this.torso(P.shoulder_l, P.shoulder_r, P.chest, P.neck, D.spine_03);
-    D.spine_01.slerpQuaternions(D.pelvis, D.spine_03, 0.33);
-    D.spine_02.slerpQuaternions(D.pelvis, D.spine_03, 0.68);
+    if (this.halved) {
+      D.spine_01.copy(this.highBone === 'spine_01' ? D.spine_03 : D.pelvis);
+      D.spine_02.copy(D.spine_03);
+    } else {
+      D.spine_01.slerpQuaternions(D.pelvis, D.spine_03, 0.33);
+      D.spine_02.slerpQuaternions(D.pelvis, D.spine_03, 0.68);
+    }
     if (P.top.on) {
       this.aim(D.head, D.spine_03, P.neck, P.top);
       D.neck_01.slerpQuaternions(D.spine_03, D.head, 0.5);
@@ -247,6 +287,11 @@ export class Body {
       q1.setFromRotationMatrix(bone.parent.matrixWorld).invert();
       q2.multiplyQuaternions(D[name], this.animTurn[name]);
       bone.quaternion.slerp(q3.multiplyQuaternions(q1, q2), amount);
+      if (this.halved && name === this.highBone) { // the upper half goes its own way
+        bone.updateMatrixWorld(true);
+        v1.setFromMatrixPosition(this.bones.spine_03.matrixWorld).sub(v2.setFromMatrixPosition(bone.matrixWorld));
+        bone.position.copy(v2.copy(P.chest.at).sub(v1).applyMatrix4(m1.copy(bone.parent.matrixWorld).invert()));
+      }
       bone.updateMatrixWorld(true);
     }
   }
@@ -317,6 +362,7 @@ export class Body {
     const limb = LIMBS.find((one) => one[0] === bone);
     if (limb) return [this.points[`${limb[1]}_${s}`], this.points[`${limb[2]}_${s}`]];
     if (bone === 'head' || bone === 'neck_01' || bone === 'neck') return [this.points.neck, this.points.top];
+    if (this.halved && /pelvis|spine_01/.test(boneName)) return [this.points.pelvis, this.points.waist_low];
     if (/clavicle/.test(bone)) return [this.points.chest, this.points['shoulder_' + s]];
     return /pelvis|spine_01/.test(boneName) ? [this.points.pelvis, this.points.chest] : [this.points.chest, this.points.neck];
   }

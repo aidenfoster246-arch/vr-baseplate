@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=12';
-import { makeCrowd } from './crowd.js?v=12';
-import { makeHands } from './hands.js?v=12';
-import { makeHealth } from './health.js?v=12';
-import { makeMe } from './me.js?v=12';
-import { PEOPLE } from './people.js?v=12';
-import { makeRealHands } from './realhands.js?v=12';
-import { makeWatch } from './watch.js?v=12';
-import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=12';
-import { SUN, makeWorld } from './world.js?v=12';
+import { makeBlood } from './blood.js?v=13';
+import { makeCrowd } from './crowd.js?v=13';
+import { makeHands } from './hands.js?v=13';
+import { makeHealth } from './health.js?v=13';
+import { makeMe } from './me.js?v=13';
+import { PEOPLE } from './people.js?v=13';
+import { makeRealHands } from './realhands.js?v=13';
+import { makeWatch } from './watch.js?v=13';
+import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=13';
+import { SUN, makeWorld } from './world.js?v=13';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -94,6 +94,12 @@ function holdOn(time) {
       buzz(grip, 1, 260);
       me.stain(grip.userData.side, 'palm', 1);
       me.stain(grip.userData.side, 'palm', 1);
+    } else if (hold.cracked) { // a bone broke
+      hold.cracked = false;
+      buzz(grip, 1, 200);
+    } else if (hold.bending > 0.25 && time > (grip.userData.nextBuzz ?? 0)) { // it is about to break
+      grip.userData.nextBuzz = time + 0.05;
+      buzz(grip, 0.2 + 0.7 * hold.bending, 40);
     } else if (hold.pulling > 0.05 && time > (grip.userData.nextBuzz ?? 0)) {
       grip.userData.nextBuzz = time + 0.06;
       buzz(grip, Math.min(0.12 + 0.35 * hold.pulling + 0.5 * hold.torn, 1), 45);
@@ -188,7 +194,7 @@ function pickWeapon({ key, name }) {
 }
 
 function pickEnemy({ person, name }) {
-  return crowd.pick(person) ? `${name} is coming` : 'Three at once is the most';
+  return crowd.pick(person) ? `${name} is coming` : 'Six at once is the most';
 }
 
 /** Tries one of your attacks on everyone who can be hit, and returns how hard it landed. */
@@ -204,8 +210,12 @@ function fight(seconds) {
   head.getWorldPosition(headAt);
 
   for (const weapon of weapons.all) {
+    if (weapon.saw) { // the trigger of a hand that holds it
+      weapon.running = !watch.open && weapon.hands.some(({ hand: grip }) => (grip.userData.gamepad?.buttons[0]?.value ?? 0) > 0.4 || grip.userData.isHand);
+      for (const { hand: grip } of weapon.hands) if (weapon.throttle > 0.3) buzz(grip, 0.25 + 0.2 * weapon.throttle, 30);
+    }
     if (weapon.stuck) { // it is in him: he moves with your hand
-      weapon.stuck.update(seconds, weapon.path);
+      weapon.stuck.update(seconds, weapon.point);
       weapon.dripping = 6;
       for (const { hand: grip } of weapon.hands) if (Math.random() < seconds * 9) buzz(grip, 0.25, 40);
     } else if (weapon.dangerous && weapon.cooling <= 0) {
@@ -214,6 +224,7 @@ function fight(seconds) {
         weapon.cooling = weapon.goesOn ? 0 : weapon.wait; // a hard swing goes on through whatever comes next
         weapon.dripping = 6;
         weapon.coat.add(0.16 + 0.22 * power);
+        weapon.chain?.rope.bounce();
         for (const { hand: grip } of weapon.hands) buzz(grip, 0.5 + 0.5 * power, weapon.blunt ? 140 : 90);
       }
     }

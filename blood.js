@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=12';
-import { NOISE } from './soak.js?v=12';
-import { TABLE } from './weapons.js?v=12';
+import { patch } from './looks.js?v=13';
+import { NOISE } from './soak.js?v=13';
+import { TABLE } from './weapons.js?v=13';
 
 // Blood you can see: open wounds, liquid that flies through the air, and what it leaves on everything it hits.
-const MAX_WOUNDS = 10;
+const MAX_WOUNDS = 10;             // the ones you see around them in the skin,
+const REMEMBERED = 26;             // and the ones that keep bleeding
 const MAX_STUMPS = 8;            // places where a part came off
 const MAX_DROPS = 900;
 const MAX_BITS = 44;              // bits of flesh, and
@@ -152,43 +153,9 @@ uniform float bloodless;`;
       bloodWet = max(bloodWet, split);
       continue;
     }
-    float s = clamp(1.0 - q.x * q.x / (reach * reach), 0.0, 1.0);
-    float rough = (fine - 0.5) * 0.0022 + (coarse - 0.5) * 0.0016;
-    float lip = wide * pow(s, 0.8);                                    // half as high as the slit is open here
-    float gap = abs(q.y) - lip + rough;                                // below zero: you look into it
-    float over = max(abs(q.x) - reach, 0.0);
-    ${cloth ? /* glsl */`
-    // the hole in the cloth is a bit bigger than the wound, with loose threads around it. Under it is his skin, full of blood.
-    float open = 1.0 - q.x * q.x / (reach * reach * 1.38);
-    float hole = abs(q.y) - (wide * 1.55 + 0.0022) * pow(clamp(open, 0.0, 1.0), 0.7) + (fine - 0.5) * 0.0052 + rough;
-    if (hole < 0.0 && open > 0.06) {
-      diffuseColor.rgb = mix(vec3(0.20, 0.014, 0.010), vec3(0.36, 0.060, 0.040), fine) * smoothstep(0.0, -0.0026, hole);
-      bloodWet = 0.9;
-      bloodDamp = 0.0;
-      bloodThick = coarse * 0.4;
-    }` : ''}
-    // swollen edges
-    float swell = (1.0 - smoothstep(0.0, 0.0034, abs(gap))) * step(over, 0.004);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.045, 0.032), swell * 0.75);
-    bloodThick += swell * 0.9;
-    bloodWet = max(bloodWet, swell * 0.6);
-    if (gap < 0.0 && over <= 0.0) {
-      vec2 slant = vec2(dot(look, along), dot(look, across)) / max(dot(look, outward), 0.30);
-      float deepest = woundOut[i].w, depth = deepest, full = deepest * mix(1.0, 0.34, clamp(age * 0.55, 0.0, 1.0)); // blood wells up in it
-      for (int k = 1; k <= 5; k++) {
-        float here = deepest * float(k) / 5.0;
-        vec2 inside = q - slant * here;
-        float wall = lip * (1.0 - 0.62 * here / deepest) - abs(inside.y);
-        if (wall < 0.0 || abs(inside.x) > reach) { depth = here; break; }
-      }
-      vec3 flesh = mix(vec3(0.50, 0.24, 0.12), vec3(0.24, 0.016, 0.013), smoothstep(0.0010, 0.0034, depth + (fine - 0.5) * 0.0024));
-      flesh *= 1.0 - 0.72 * depth / deepest;
-      float pool = smoothstep(full - 0.0016, full, depth);
-      diffuseColor.rgb = mix(flesh, vec3(0.060, 0.0010, 0.0012), pool);
-      bloodWet = mix(0.72, 1.0, pool);
-      bloodDamp = 0.0;
-      bloodThick = -1.6 * (1.0 - pool) * depth / deepest + 0.2 * fine;
-    }
+    // cuts and stabs are real models (see gashes.js). Only the skin around them is swollen and red here
+    float over = max(abs(q.x) - reach, 0.0), near = length(vec2(over, max(abs(q.y) - wide, 0.0)));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.80, 0.42, 0.40), (1.0 - smoothstep(0.002, 0.016, near)) * ${cloth ? '0.0' : '0.8'});
   }`;
 
   const stumpBlood = /* glsl */`
@@ -214,7 +181,6 @@ uniform float bloodless;`;
       const code = picture ? `${cloth ? '' : `
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.45, 0.40, 0.15))) * vec3(1.02, 0.99, 0.95) + 0.015, bloodless * 0.62); // without blood he gets pale`}
 vec3 stain = texture2D(bloodPicture, vMapUv).rgb;
-vec3 look = woundCount > 0 ? bloodView() : vec3(0.0, 0.0, 1.0);
 if (stain.r + stain.g > 0.003 || stumpCount > 0) { // clean skin and clothes cost nothing
   vec3 p = vBloodPosition;
   float coarse = bloodNoise(p * 34.0), fine = bloodNoise(p * 150.0);
@@ -235,17 +201,17 @@ if (woundCount + stumpCount > 0) {
      * `width` is half of how far it is open, `depth` how deep it goes. Returns it, so it can be changed later.
      */
     add(bone, inverse, start, end, outward, width, depth, strength, blunt = false) {
-      const i = next % MAX_WOUNDS;
+      const i = next % MAX_WOUNDS, k = next % REMEMBERED;
       next += 1;
       uniforms.woundStart.value[i].set(start.x, start.y, start.z, 0);
       uniforms.woundEnd.value[i].set(end.x, end.y, end.z, width);
       uniforms.woundOut.value[i].set(outward.x, outward.y, outward.z, depth);
       uniforms.woundBlunt.value[i] = blunt ? 1 : 0;
       uniforms.woundCount.value = Math.min(next, MAX_WOUNDS);
-      return (wounds[i] = {
-        bone, local: start.clone().lerp(end, 0.5).applyMatrix4(inverse), outward: outward.clone().transformDirection(inverse), strength, blunt, age: 0, wait: 0, jet: {},
+      return (wounds[k] = {
+        bone, local: start.clone().lerp(end, 0.5).applyMatrix4(inverse), outward: outward.clone().transformDirection(inverse), strength, blunt, age: 0, wait: 0, jet: {}, number: next - 1,
         /** Pulls the wound further open. */
-        gape(more) { uniforms.woundEnd.value[i].w = Math.min(uniforms.woundEnd.value[i].w * more, 0.016); },
+        gape() {},
       });
     },
     /** Remembers where a part came off: `at` and `way` in the rest pose, and how thick it is there. */
@@ -266,9 +232,9 @@ if (woundCount + stumpCount > 0) {
     /** Keeps wounds bleeding and dripping. `alive` lets them pump with his heartbeat. */
     update(seconds, blood, alive = true, owner = null) {
       for (let i = 0; i < uniforms.stumpCount.value; i++) uniforms.stumpWay.value[i].w += seconds;
-      wounds.forEach((wound, i) => {
+      wounds.forEach((wound) => {
         wound.age += seconds;
-        uniforms.woundStart.value[i].w = wound.age;
+        if (wound.number > next - MAX_WOUNDS) uniforms.woundStart.value[wound.number % MAX_WOUNDS].w = wound.age;
         wound.wait -= seconds;
         if (wound.age > 30 || wound.plugged) return;
         const beat = alive ? Math.max(Math.sin(wound.age * 8.5), 0) ** 2 : 0.15;
