@@ -87,6 +87,11 @@ function grab(grip, reach = BODY_REACH) {
   if (grip.userData.holding || grip.userData.weapon) return;
   const weapon = weapons.near(grip);
   const body = crowd.near(grip.getWorldPosition(palm), reach);
+  // with a bare hand you can also take something that lies further away: reach out to it, and close your hand
+  if (!weapon && !body && grip.userData.isHand && reach === BODY_REACH) {
+    const far = reachedFor(grip);
+    if (far) { far.take(grip); return; }
+  }
   if (weapon && (!body || weapon.gap < Math.max(body.gap, 0) + 0.03)) {
     weapon.take();
     buzz(grip, 0.6, 60);
@@ -95,6 +100,37 @@ function grab(grip, reach = BODY_REACH) {
     grip.userData.holdAt = grip.worldToLocal(palm.add(grip.userData.holding.offset));
     buzz(grip, 0.7, 70);
   }
+}
+
+const reachWay = new THREE.Vector3(), reachAt = new THREE.Vector3();
+/** What you reach for with a bare hand: something that lies there, right behind your hand when you look at it. */
+function reachedFor(grip) {
+  head.getWorldPosition(headPosition);
+  grip.getWorldPosition(palm);
+  if (palm.distanceTo(headPosition) < 0.34) return null;      // your arm isn't stretched out
+  reachWay.subVectors(palm, headPosition).normalize();
+  let best = null;
+  for (const weapon of weapons.all) {
+    if (weapon.hands.length || weapon.leaving || weapon.stuck) continue;
+    const far = weapon.object.getWorldPosition(reachAt).distanceTo(palm);
+    if (far > 4 || far < 0.15) continue;
+    const angle = reachAt.sub(headPosition).normalize().angleTo(reachWay);
+    if (angle < 0.20 + 0.10 / far && (!best || angle < best.angle)) best = { angle, weapon };
+  }
+  return best && { weapon: best.weapon, take: (hand) => { weapons.fetch(best.weapon, hand); buzz(hand, 0.6, 60); } };
+}
+/** A ring around what your bare hand would take. */
+const reachRing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.004, 6, 36), new THREE.MeshBasicMaterial({ color: '#c4e06a', transparent: true, opacity: 0.8, depthTest: false, toneMapped: false, fog: false }));
+reachRing.visible = false;
+reachRing.renderOrder = 5;
+scene.add(reachRing);
+function showReach() {
+  let found = null;
+  for (const grip of grips) if (grip.userData.isHand && grip.visible && !grip.userData.weapon && !grip.userData.holding && !grip.userData.lost && !menu.open && (realHands.of(grip.userData.side)?.curl ?? 1) < 0.5) found ??= weapons.near(grip) ? null : reachedFor(grip);
+  reachRing.visible = !!found;
+  if (!found) return;
+  found.weapon.object.getWorldPosition(reachRing.position);
+  reachRing.quaternion.copy(head.getWorldQuaternion(turn));
 }
 
 function letGo(grip, always = false) {
@@ -390,6 +426,7 @@ const FRIENDS = [
   { key: 'snake', name: 'Snake', note: 'it bites when you come close' },
   { key: 'sweep', name: 'Clean up', note: 'everybody goes away', wide: 2 },
 ];
+const tips = [new THREE.Vector3(), new THREE.Vector3()];
 const menu = makeMenu({
   scene, player, head,
   buzz: (side, strength, milliseconds) => buzz(gripOf(side), strength, milliseconds),
@@ -404,8 +441,12 @@ const menu = makeMenu({
   typed: () => avatars.typed,
   fingers: () => ['l', 'r'].map((s) => { // a hand that holds something can't tap
     const grip = gripOf(s === 'l' ? 'left' : 'right');
-    return me.ready && grip && !grip.userData.weapon && !grip.userData.holding && !grip.userData.lost ? me.bones[`index_03_${s}`] : null;
+    if (!me.ready || !grip || grip.userData.weapon || grip.userData.holding || grip.userData.lost) return null;
+    const at = tips[s === 'l' ? 0 : 1];
+    return grip.userData.isHand ? realHands.tipOf(grip.userData.side, at) : at.set(0, 0.022, 0).applyMatrix4(me.bones[`index_03_${s}`].matrixWorld);
   }),
+  reach: () => (grips.some((grip) => grip.userData.isHand) ? 0.46 : 0.66), // with bare hands you want to touch it
+  click: () => sound.play('click', null, 0.45, 1.5),
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
   picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked][page](item),
 });
@@ -616,7 +657,8 @@ function reloads() {
   reloadHeld = now;
   return yes;
 }
-const pointing = [0, 1].map(() => ({ side: 'left', from: new THREE.Vector3(), way: new THREE.Vector3(), trigger: false }));
+const pointing = [0, 1].map(() => ({ side: 'left', from: new THREE.Vector3(), way: new THREE.Vector3(), trigger: false, bare: false, seen: -1 }));
+const rayFrom = new THREE.Vector3(), rayWay = new THREE.Vector3();
 /** Where both hands point, for the menu. */
 function pointers() {
   const list = [];
@@ -626,8 +668,14 @@ function pointers() {
     if (!ray.visible || !grip.userData.side || grip.userData.lost) return;
     one.side = grip.userData.side;
     ray.updateWorldMatrix(true, false);
-    one.from.setFromMatrixPosition(ray.matrixWorld);
-    one.way.set(0, 0, -1).transformDirection(ray.matrixWorld);
+    one.bare = !!grip.userData.isHand;
+    rayFrom.setFromMatrixPosition(ray.matrixWorld);
+    rayWay.set(0, 0, -1).transformDirection(ray.matrixWorld);
+    // a bare hand is never quite still, so what it points at is smoothed
+    const now = performance.now() / 1000, by = one.bare && now - one.seen < 0.2 ? 1 - Math.exp(-(now - one.seen) * (6 + 60 * Math.min(one.way.angleTo(rayWay), 0.5))) : 1;
+    one.seen = now;
+    one.from.lerp(rayFrom, by);
+    one.way.lerp(rayWay, by).normalize();
     one.trigger = triggerOf(grip) > 0.55;
     list.push(one);
   });
@@ -747,7 +795,7 @@ let last = 0;
 renderer.setAnimationLoop((time) => {
   sendNext(renderer);
   warmUp();
-  const seconds = Math.min((time - last) / 1000, 0.1);
+  const seconds = THREE.MathUtils.clamp((time - last) / 1000, 0.002, 0.1);     // never 0: speeds are divided by it
   stayFast((time - last) / 1000);
   last = time;
   if (renderer.xr.isPresenting) {
@@ -764,6 +812,7 @@ renderer.setAnimationLoop((time) => {
   me.update(seconds, renderer.xr.isPresenting);
   growLimbs(seconds);
   aimHands();
+  showReach();
   menu.update(seconds, renderer.xr.isPresenting, pointers(), realHands.of('right') ? { x: 0, y: 0 } : readStick('right'), menuButton());
   avatars.update(seconds, menu.visible && menu.page === AVATAR);
   hint.update(seconds);

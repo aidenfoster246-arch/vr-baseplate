@@ -362,7 +362,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   const N = JOINTS.length;
   const joints = new Float32Array(72);
   const packet = new Int16Array(2048);
-  const HANDS = 6 + N * 3 + 4, WEAPON = HANDS + 18, SPOTS = WEAPON + 9, PLAYER_LONG = SPOTS + 16;
+  const HAND_LONG = 13;        // a place, a turn, how far it is closed, and every finger
+  const HANDS = 6 + N * 3 + 4, WEAPON = HANDS + 2 * HAND_LONG, SPOTS = WEAPON + 9, PLAYER_LONG = SPOTS + 16;
 
   /** Everything you hold: with your hands, and with a weapon that is stuck in somebody. */
   function myHolds() {
@@ -417,12 +418,14 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     for (let i = 0; i < N; i++) spot(6 + i * 3, v2.fromArray(joints, i * 3));
     way(6 + N * 3, me.headTurn(q1));
     sides.forEach((side, i) => {
-      const at = HANDS + i * 9;
+      const at = HANDS + i * HAND_LONG;
       spot(at, side.hand);
       way(at + 3, side.turn);
       const { grip } = side, squeeze = grip?.userData.gamepad?.buttons?.[1]?.value ?? 0;
       p[at + 7] = part(grip?.userData.weapon ? 0.82 : grip?.userData.holding ? 0.7 : 0.12 + 0.88 * squeeze);
-      p[at + 8] = 0;
+      // every finger, so the others see your real hand when you play without controllers
+      const trigger = grip?.userData.gamepad?.buttons?.[0]?.value ?? 0, own = grip?.userData.isHand && !grip.userData.weapon && !grip.userData.holding && !me.gloved ? grip.userData.fingers : null;
+      for (let k = 0; k < 5; k++) p[at + 8 + k] = part(own ? own[k] : grip?.userData.weapon || grip?.userData.holding || me.gloved ? p[at + 7] / 32000 : 0.12 + 0.88 * (k === 1 ? Math.max(squeeze, trigger) : squeeze));
     });
     const weapon = weapons.current;
     p[WEAPON] = weapon && !weapon.leaving ? KIND_LIST.indexOf(weapon.kind) : me.gloved ? KIND_LIST.indexOf('gloves') : -1;
@@ -527,11 +530,12 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       seen.yaw = Math.atan2(-wide.z, wide.x);
       good(readTurn(6 + N * 3, q1), seen.head);
       ['l', 'r'].forEach((s, i) => {
-        const hand = seen.hands[s], at = HANDS + i * 9;
+        const hand = seen.hands[s], at = HANDS + i * HAND_LONG;
         hand.on = !!(sample.next[3] & (1 << i));
         readPlace(at, 4, hand.at);
         good(readTurn(at + 3, q1), hand.turn);
         hand.curl = THREE.MathUtils.clamp(blend(at + 7, 32000), 0, 1);
+        for (let k = 0; k < 5; k++) hand.fingers[k] = THREE.MathUtils.clamp(blend(at + 8 + k, 32000), 0, 1);
       });
       seen.fresh = true;
     }

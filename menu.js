@@ -25,7 +25,8 @@ function fit(pen, text, wide, most, weight) {
  * the picture with one cell per item. An item is { name, note, bars, big, on, wide }. `picked(page, item)` is called when you pick
  * something and returns what the menu says, `pointed(page, item)` when you point at it, and `typed()` gives the text above a keyboard.
  */
-export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = () => {}, typed = () => '', fingers }) {
+/** `fingers()` gives where the tips of both index fingers are in the room, `reach()` how far away it opens, and `click()` makes a sound. */
+export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = () => {}, typed = () => '', fingers, reach = () => AWAY, click = () => {} }) {
   const board = new THREE.Group();
   board.visible = false;
   player.add(board);
@@ -186,7 +187,7 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
     if (moving) {
       way.set(gaze.x, 0, gaze.z);
       if (way.lengthSq() < 0.01) way.set(0, 0, -1);
-      goal.copy(eyes).addScaledVector(way.normalize(), AWAY).setY(eyes.y - 0.14);
+      goal.copy(eyes).addScaledVector(way.normalize(), reach()).setY(eyes.y - (reach() < AWAY ? 0.17 : 0.14));
       goalTurn.setFromRotationMatrix(matrix.lookAt(eyes, goal, UP));
       const by = first ? 1 : 1 - Math.exp(-seconds * 7);
       board.position.lerp(goal, by);
@@ -197,7 +198,8 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
     board.scale.set(1, Math.max(grow, 0.001), 1);
     board.updateMatrixWorld(true);
   }
-  let moving = false;
+  let moving = false, clock = 0;
+  const trails = [];
 
   const spotAt = (x, y) => { // from metres on the panel to what is there
     const px = (x / WIDE + 0.5) * W, py = (0.5 - y / TALL) * H;
@@ -239,6 +241,7 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
      * thumbstick, and `press` whether you press the button that opens the menu.
      */
     update(seconds, playing, pointers, stick, press) {
+      clock += seconds;
       if (!playing) { wanted = false; open = 0; board.visible = beam.visible = false; button = press; return; }
       if (press && !button) this.toggle();
       button = press;
@@ -253,20 +256,25 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
 
       let found = null;
       // your finger: push it through the button
-      fingers().forEach((bone, i) => {
+      fingers().forEach((place, i) => {
         waits[i] -= seconds;
-        if (!bone || waits[i] > 0) return;
-        tip.set(0, 0.022, 0).applyMatrix4(bone.matrixWorld);
+        if (!place || waits[i] > 0) return;
+        tip.copy(place);
         board.worldToLocal(tip);
         const inside = Math.abs(tip.x) < WIDE / 2 && Math.abs(tip.y) < TALL / 2;
-        const spot = inside && tip.z < 0.07 && tip.z > -0.06 ? spotAt(tip.x, tip.y) : null;
-        if (spot) found = { spot, side: i };
+        const spot = inside && tip.z < 0.09 && tip.z > -0.09 ? spotAt(tip.x, tip.y) : null;
+        if (spot) { // a dot shows where your finger will land
+          found = { spot, side: i };
+          dot.visible = true;
+          dot.position.set(tip.x, tip.y, 0.004);
+          dot.scale.setScalar(1 + Math.max(tip.z, 0) * 14);
+        }
         const through = !!spot && tip.z < FINGER * 0.4;
-        if (through && !taps[i]) { waits[i] = 0.35; spot.act(); buzz(i ? 'right' : 'left', 0.7, 50); found = null; }
+        if (through && !taps[i]) { waits[i] = 0.3; click(); spot.act(); buzz(i ? 'right' : 'left', 0.7, 50); found = null; }
         taps[i] = through || (taps[i] && inside && tip.z < FINGER);
       });
       // or the beam
-      for (const { side, from: start, way: aims, trigger } of pointers) {
+      for (const { side, from: start, way: aims, trigger, bare } of pointers) {
         const i = side === 'left' ? 0 : 1;
         from.copy(start);
         board.worldToLocal(from);
@@ -277,16 +285,23 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
         if (!(long > 0.02) || way.z >= -0.05 || taps[i]) continue;
         at.copy(from).addScaledVector(way, long);
         if (Math.abs(at.x) > WIDE / 2 + 0.03 || Math.abs(at.y) > TALL / 2 + 0.03) continue;
-        const spot = spotAt(at.x, at.y);
+        let spot = spotAt(at.x, at.y);
+        if (bare) { // when you pinch, your whole hand moves a bit. So what counts is where you pointed just before
+          const trail = (trails[i] ??= []);
+          trail.push({ spot, at: clock });
+          while (trail.length > 2 && clock - trail[0].at > 0.32) trail.shift();
+          if (pull) spot = trail.find((one) => clock - one.at < 0.16)?.spot ?? trail[0].spot ?? spot;
+        }
         if (found && !(pull && spot)) continue;
         found = { spot, side: i };
         dot.visible = beam.visible = true;
+        dot.scale.setScalar(1);
         dot.position.set(at.x, at.y, 0.004);
         beam.position.copy(start).addScaledVector(aims, 0.05);
         board.localToWorld(at);
         beam.scale.set(1, 1, Math.max(at.distanceTo(beam.position), 0.01));
         beam.lookAt(at);
-        if (pull && spot) { spot.act(); buzz(side, 0.7, 60); }
+        if (pull && spot) { click(); spot.act(); buzz(side, 0.7, 60); }
       }
       const spot = found?.spot ?? null;
       if (spot !== over) {

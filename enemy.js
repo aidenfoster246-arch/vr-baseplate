@@ -67,6 +67,7 @@ const PARTS = {
   neck: { tough: 0.62, pull: 1.9, bleed: 1, hurts: 999, bone: 'Neck', stub: 'Neck' },
 };
 const FINGERS = ['index', 'middle', 'ring', 'pinky', 'thumb'];
+const THUMB_FIRST = ['thumb', 'index', 'middle', 'ring', 'pinky'];   // how the headset counts them
 const kindOf = (bone) => (/^(index|middle|ring|pinky|thumb)/.test(bone) ? 'finger' : /^(neck|head)/.test(bone) ? 'neck' : bone.replace(/_[lr]$/, ''));
 
 // Where he can be hit: from one joint to another, how thick he is there, and how much a hit there counts.
@@ -219,7 +220,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   let quiet = 0;              // more than 0: this is part of something that is told already
   let owed = 0;               // the health he lost here, that his own headset doesn't know about yet
   let pending = null;         // what happens to the body of a player when this kills him: { at, throat, run }
-  const seen = { fresh: false, state: 'waiting', action: '', at: new THREE.Vector3(), yaw: 0, health: 1, pain: 0, joints: new Float32Array(72), count: 0, head: new THREE.Quaternion(), hands: { l: { on: false, at: new THREE.Vector3(), turn: new THREE.Quaternion(), curl: 0 }, r: { on: false, at: new THREE.Vector3(), turn: new THREE.Quaternion(), curl: 0 } } };
+  const seen = { fresh: false, state: 'waiting', action: '', at: new THREE.Vector3(), yaw: 0, health: 1, pain: 0, joints: new Float32Array(72), count: 0, head: new THREE.Quaternion(), hands: { l: { on: false, at: new THREE.Vector3(), turn: new THREE.Quaternion(), curl: 0, fingers: [0, 0, 0, 0, 0] }, r: { on: false, at: new THREE.Vector3(), turn: new THREE.Quaternion(), curl: 0, fingers: [0, 0, 0, 0, 0] } } };
   const tell = (what, ...args) => { if (share && !quiet) share(what, args); };
   const ask = (what, ...args) => tell(`!${what}`, ...args);                          // only his own headset does something with it
   const report = (what, ...args) => { if (share && !puppet) share(what, args); };    // his own headset decided this
@@ -2236,6 +2237,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
         if (near.gap > Math.max(skinAt(first, second, thick, near.onBlade), forNeck && first === 'neck_01' ? thick : 0) + fat + 0.012) return false; // it goes past him
         const speed = path.speedAt(near.onBlade, new THREE.Vector3());
         const quick = speed.length();
+        if (!Number.isFinite(quick)) return false;
         const turned = !blunt && !edgeFirst(path, weapon, speed, EDGE_TURNED);     // the flat side, or the back of the blade
         const smacks = blunt || turned || (flat && !stabs && Math.abs(path.face.dot(speed)) > quick * 0.6); // with the flat side
         if (quick < (smacks ? SLOWEST_SMASH : SLOWEST_CUT)) return false; // it only touches him there
@@ -2272,6 +2274,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     const way = new THREE.Vector3().subVectors(point.to, point.from).normalize();
     const speed = point.speedAt(point.to, new THREE.Vector3());
     let along = speed.dot(way);
+    if (!Number.isFinite(along)) return 0;
     const presses = weapon.pushes ? weapon.pushes.dot(way) : 0;      // how far your hand is ahead of it: you lean on it
     const slowly = presses > (weapon.blunt ? 0.07 : 0.022);
     if (!slowly && (along < (weapon.blunt ? SLOWEST_PRESS : SLOWEST_STAB) || along < speed.length() * (along < 0.4 ? 0.75 : 0.55))) return 0;
@@ -3455,7 +3458,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
         turnTo(`hand_${s}`, hand.turn);
         for (const finger of FINGERS) for (const k of [1, 2, 3]) {
           const { axis, flat, most } = curls[`${finger}_0${k}_${s}`];
-          bones[`${finger}_0${k}_${s}`].quaternion.setFromAxisAngle(axis, most * hand.curl).multiply(flat);
+          bones[`${finger}_0${k}_${s}`].quaternion.setFromAxisAngle(axis, most * hand.fingers[THUMB_FIRST.indexOf(finger)] * 1.08).multiply(flat);
         }
         bones[`hand_${s}`].updateMatrixWorld(true);
       }

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 const CLOSES = 0.56;           // your fist is closed when your fingers are bent this far (0 is straight, 1 is a tight fist),
 const OPENS = 0.34;            // and open again when they are straighter than this
 const OPEN_FOR = 0.09;         // for at least this long, so one bad picture of the camera doesn't drop your weapon
-const PINCHES = 0.019;         // thumb and index finger touch: this far apart, or less
+const PINCHES = 0.022;         // thumb and index finger touch: this far apart, or less
 const PINCH_ENDS = 0.036;
 const PINCH_REACH = 0.11;      // how far from your palm something can be to take it between your fingers
 const LOST_FOR = 1.2;          // seconds a hand stays where it was when the cameras can't see it
@@ -14,6 +14,10 @@ const DEAD_ZONE = 0.022;       // how far you pull before you start to move
 const FULL_PULL = 0.095;       // how far you pull for full speed walking,
 const RUN_PULL = 0.15;         // and for running
 const TURN_PULL = 0.085;       // to the side, for turning as fast as you can
+const SWINGS = 0.20;           // how fast your arms have to swing before you start to walk (metres per second),
+const SWINGS_FULL = 1.15;      // for full speed walking,
+const SWINGS_RUN = 1.55;       // and for running
+const LOW = -0.27;             // only while your hands are lower than this, seen from your eyes. So punching isn't walking
 
 const FINGERS = { thumb: 'thumb', index: 'index-finger', middle: 'middle-finger', ring: 'ring-finger', pinky: 'pinky-finger' };
 const JOINTS = {};
@@ -115,12 +119,15 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
     const curl = (bent(hand, 'middle') + bent(hand, 'ring') + bent(hand, 'pinky')) / 3;
     hand.curl = THREE.MathUtils.damp(hand.curl, curl, 38, seconds);
     hand.index = THREE.MathUtils.damp(hand.index, bent(hand, 'index'), 38, seconds);
+    // for the other players: every finger, from 0 to 1
+    const fingers = (grip.userData.fingers ??= [0, 0, 0, 0, 0]);
+    ['thumb', 'index', 'middle', 'ring', 'pinky'].forEach((finger, i) => { fingers[i] = THREE.MathUtils.damp(fingers[i], bent(hand, finger), 30, seconds); });
 
     // a pinch: the tips of your thumb and index finger touch, while your other fingers are not a fist
     const thumb = at(hand, JOINTS.thumb[3]), tip = at(hand, JOINTS.index[3]);
     const apart = thumb.distanceTo(tip);
     hand.pinchAt.lerpVectors(thumb, tip, 0.5);
-    if (!hand.pinching && apart < PINCHES && hand.curl < CLOSES) startPinch(hand);
+    if (!hand.pinching && apart < PINCHES && (hand.curl < CLOSES || busy())) startPinch(hand);
     else if (hand.pinching && (apart > PINCH_ENDS || hand.curl > 0.8)) endPinch(hand);
 
     if (!hand.closed && hand.curl > CLOSES && !hand.pulls) {
@@ -186,20 +193,71 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
     hand.marker.show(hand.from, hand.pinchAt, seconds);
   }
 
+  // ---- walking by swinging your arms, like you do when you really walk
+  const stride = { energy: 0, against: 0, amount: 0, seen: 9 };
+  function swingArms(seconds) {
+    const both = ['left', 'right'].map((side) => hands.find((hand) => hand.side === side && hand.grip.userData.isHand));
+    let ok = both.every(Boolean) && !busy() && !both.some((hand) => hand.pulls || hand.pinching);
+    if (ok) {
+      gaze.set(0, 0, -1).applyQuaternion(head.quaternion).setY(0).normalize();
+      for (const hand of both) {
+        const rel = v1.subVectors(hand.grip.position, head.position);
+        hand.swing ??= { was: rel.clone(), speed: 0, low: false };
+        const fresh = hand.seen && hand.lost === 0;
+        const now = fresh ? v2.subVectors(rel, hand.swing.was).divideScalar(seconds) : v2.set(0, 0, 0);
+        hand.swing.speed = THREE.MathUtils.damp(hand.swing.speed, clamp(now.dot(gaze) * 0.8 + now.y * 0.65, -4, 4), 16, seconds);
+        hand.swing.was.copy(rel);
+        hand.swing.low = rel.y < LOW;
+      }
+      stride.seen = both.every((hand) => hand.seen) ? 0 : stride.seen + seconds;
+      ok = both.every((hand) => hand.swing.low) && stride.seen < 0.45;
+    }
+    const [a, b] = ok ? both.map((hand) => hand.swing.speed) : [0, 0];
+    if (stride.seen === 0 || !ok) {
+      stride.energy = THREE.MathUtils.damp(stride.energy, ok ? (Math.abs(a) + Math.abs(b)) / 2 : 0, ok ? 3.6 : 9, seconds);
+      stride.against = THREE.MathUtils.damp(stride.against, ok ? -a * b / Math.max((a * a + b * b) / 2, 0.02) : 0, 3.6, seconds); // 1: exactly against each other
+    }
+    const wanted = stride.energy > SWINGS && stride.against > 0.28 ? 0.30 + 0.70 * clamp((stride.energy - SWINGS) / (SWINGS_FULL - SWINGS), 0, 1) : 0;
+    stride.amount = THREE.MathUtils.damp(stride.amount, wanted, wanted > stride.amount ? 9 : 7, seconds);
+    if (stride.amount < 0.12) return;
+    const left = both[0];
+    if (!left || left.pulls) return;
+    left.axes[2] = 0;
+    left.axes[3] = -stride.amount;                       // like the thumbstick pushed forward
+    left.buttons[0].value = stride.energy > SWINGS_RUN ? 1 : 0;
+  }
+
   let tapped = 0, away = true;
-  /** The tip of your right index finger on the palm of your open left hand. */
+  const palmButton = makePalmButton();
+  player.add(palmButton);
+  /** Look at the palm of your open left hand: there is a button on it. Touch it with your right index finger, and the menu opens. */
   function tapPalm(seconds) {
     tapped -= seconds;
     const [left, right] = ['left', 'right'].map((side) => hands.find((hand) => hand.side === side && hand.grip.userData.isHand && hand.seen));
+    palmButton.visible = false;
     if (!left || !right || left.grip.userData.holding || left.grip.userData.weapon || right.grip.userData.holding || right.grip.userData.weapon) return;
     const tip = at(right, JOINTS.index[3]), wrist = left.space.joints.wrist.position, middle = at(left, JOINTS.middle[0]);
-    const far = v1.lerpVectors(wrist, middle, 0.6).distanceTo(tip);
-    if (far > 0.09) away = true;
-    if (away && far < 0.038 && left.curl < 0.45 && right.index < 0.5 && tapped <= 0) { away = false; tapped = 0.7; opens(); }
+    handFrame(wrist, at(left, JOINTS.index[0]), middle, at(left, JOINTS.pinky[0]), m1);
+    const palm = v1.lerpVectors(wrist, middle, 0.62).clone(), out = v2.setFromMatrixColumn(m1, 0).normalize().clone(); // the way your palm faces
+    const facing = out.dot(v3.subVectors(head.position, palm).normalize());
+    if (left.curl > 0.62 || facing < 0.35) return;
+    palmButton.visible = true;
+    palmButton.position.copy(palm).addScaledVector(out, 0.022);
+    palmButton.lookAt(player.localToWorld(v3.copy(palm).addScaledVector(out, 1)));
+    const far = palmButton.position.distanceTo(tip);
+    palmButton.scale.setScalar(THREE.MathUtils.damp(palmButton.scale.x, far < 0.09 ? 1.25 : 1, 14, seconds));
+    if (far > 0.075) away = true;
+    if (away && far < 0.042 && tapped <= 0) { away = false; tapped = 0.7; opens(); }
   }
 
   return {
     hands,
+    stride,
+    /** Where the tip of your index finger is in the room, or null when the cameras don't see it. */
+    tipOf(side, target) {
+      const hand = hands.find((one) => one.side === side && one.grip.userData.isHand && one.seen);
+      return hand ? player.localToWorld(target.copy(at(hand, JOINTS.index[3]))) : null;
+    },
     /** Whether a side is a real hand right now. */
     isReal(side) { return hands.some((hand) => hand.side === side && hand.grip.userData.isHand); },
     of(side) { return hands.find((hand) => hand.side === side && hand.grip.userData.isHand) ?? null; },
@@ -212,8 +270,27 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
         look(hand, seconds);
         steer(hand, seconds);
       }
+      swingArms(seconds);
     },
   };
+}
+
+/** The button on your palm. */
+function makePalmButton() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#11181aee';
+  pen.beginPath(); pen.arc(64, 64, 60, 0, 7); pen.fill();
+  pen.strokeStyle = pen.fillStyle = '#c4e06a';
+  pen.lineWidth = 6;
+  pen.beginPath(); pen.arc(64, 64, 58, 0, 7); pen.stroke();
+  for (const y of [42, 60, 78]) { pen.beginPath(); pen.roundRect(38, y, 52, 9, 4); pen.fill(); }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const button = new THREE.Mesh(new THREE.CircleGeometry(0.021, 28), new THREE.MeshBasicMaterial({ map: texture, transparent: true, toneMapped: false, fog: false, side: THREE.DoubleSide }));
+  button.visible = false;
+  return button;
 }
 
 /** A small ring where you started to pull, and a line to your fingers, so you can see how far you pull. */

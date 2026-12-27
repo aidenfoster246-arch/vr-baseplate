@@ -131,6 +131,8 @@ export function makeWeapons(scene, player, floorSize, meets = null) {
       }
       return best;
     },
+    /** Something that lies further away flies into your hand. */
+    fetch(weapon, hand) { weapon.hold(hand, 0); current = weapon; },
     /** You squeeze a weapon that is already in your hand: from now on it falls when you let go. */
     firm(hand) { hand.userData.weapon?.firm(hand); },
     letGo(hand, always = false) { hand.userData.weapon?.letGo(hand, always); },
@@ -245,6 +247,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
   }
 
   const hands = [];                 // who holds it: { hand, at (how far along it), up (1: it points out past your thumb) }
+  let settlesIn = GRAB_TIME;
   let settling = 1;                 // from 0 to 1 while it settles in your hand
   const grabPosition = new THREE.Vector3(), grabTurn = new THREE.Quaternion(), wantedPosition = new THREE.Vector3(), wantedTurn = new THREE.Quaternion();
   let falling = false;
@@ -333,6 +336,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
 
   function restart() {
     grabPosition.copy(thing.position);
+    settlesIn = GRAB_TIME + Math.max(thing.position.length() - 1, 0) * 0.07;     // from further away it takes a bit longer
     grabTurn.copy(thing.quaternion);
     speed.set(0, 0, 0);
     spin.set(0, 0, 0);
@@ -402,7 +406,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
       }
     }
     wantedPosition.set(0, -first.at, 0).applyQuaternion(wantedTurn);
-    settling = Math.min(settling + seconds / GRAB_TIME, 1);
+    settling = Math.min(settling + seconds / settlesIn, 1);
     if (settling < 1) {
       const ease = settling * settling * (3 - 2 * settling);
       thing.quaternion.slerpQuaternions(grabTurn, wantedTurn, ease);
