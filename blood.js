@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=9';
-import { NOISE } from './soak.js?v=9';
-import { TABLE } from './weapons.js?v=9';
+import { patch } from './looks.js?v=10';
+import { NOISE } from './soak.js?v=10';
+import { TABLE } from './weapons.js?v=10';
 
 // Blood you can see: open wounds, liquid that flies through the air, and what it leaves on everything it hits.
 const MAX_WOUNDS = 10;
@@ -277,15 +277,14 @@ if (woundCount + stumpCount > 0) {
 }
 
 /**
- * Blood that covers a thing more with every hit: a blade, a fist or knuckle dusters.
- * `along` is GLSL that says how far a point `p` is from the clean end (0) to the end that hits (1).
+ * Blood that covers a weapon more with every hit. `from` is the height in the model where it starts, and `to` the end that hits.
  */
-export function makeCoat(along) {
-  const uniforms = { bloodCoat: { value: 0 } };
+export function makeCoat(from, to) {
+  const uniforms = { bloodCoat: { value: 0 }, bloodSpan: { value: new THREE.Vector2(from, to) } };
   const paint = /* glsl */`
 {
   vec3 p = vBloodPosition;
-  float along = clamp(${along}, 0.0, 1.0);
+  float along = clamp((p.y - bloodSpan.x) / (bloodSpan.y - bloodSpan.x), 0.0, 1.0);
   float n = bloodNoise(vec3(p.x * 90.0, p.y * 24.0, p.z * 90.0)) * 0.6 + bloodNoise(p * 60.0) * 0.4;
   float cover = bloodCoat * smoothstep(0.02, 0.4, along);
   bloodWet = smoothstep(1.0 - cover, 1.0 - cover + 0.10, n + 0.06) * step(0.001, bloodCoat);
@@ -296,7 +295,7 @@ export function makeCoat(along) {
     /** Adds blood, but never covers it completely. */
     add(amount) { uniforms.bloodCoat.value = Math.min(uniforms.bloodCoat.value + amount, 0.92); },
     get level() { return uniforms.bloodCoat.value; },
-    paintOn(material) { paintBlood(material, uniforms, 'uniform float bloodCoat;', paint); },
+    paintOn(material) { paintBlood(material, uniforms, 'uniform float bloodCoat;\nuniform vec2 bloodSpan;', paint); },
   };
 }
 
@@ -677,7 +676,8 @@ void main() {
   }
   /** Shows everything once, out of sight under the floor, so the first real hit doesn't stutter. */
   function warmUp() {
-    spray(new THREE.Vector3(0, -1.5, -3), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0), 0.3);
+    // next to the baseplate and below it, where nobody sees it
+    spray(new THREE.Vector3(0, -1.5, -floorSize / 2 - 6), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0), 0.3);
   }
 
   return { drop, spray, fling, pool, smear, mark, update, warmUp, pools };

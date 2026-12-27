@@ -11,7 +11,7 @@
   main[hidden] { display: none !important; }
   main { background: radial-gradient(ellipse at center, #ffffffd9 0%, #ffffff8c 32%, #ffffff00 62%); position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
   h1 { margin: 0; font-size: 44px; line-height: 1.1; }
-  p { margin: 0; max-width: 34em; text-wrap: balance; }
+  p { margin: 0; max-width: 31em; text-wrap: balance; }
   button { min-height: 76px; padding: 0 48px; border: 0; border-radius: 14px; background: #14202b; color: #fff; font: 700 26px system-ui, sans-serif; cursor: pointer; }
   button:hover { background: #2a4259; }
   button:focus-visible { outline: 4px solid #fff; outline-offset: 4px; }
@@ -22,9 +22,9 @@
 <main id="menu">
   <h1>VR Baseplate</h1>
   <button id="enter" disabled>Checking for VR…</button>
-  <p id="help">Left stick walks, right stick turns, left trigger runs. Squeeze the grip button to grab: any part of a weapon, or any part of an enemy. With nothing near, it makes a fist.</p>
+  <p id="help">Look at the watch on your left wrist (or press X) to choose a weapon or an enemy: right stick turns the wheel, right trigger picks. Left stick walks, right stick turns you, left trigger runs. Squeeze the grip button to grab a weapon or an enemy.</p>
 </main>
 <script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
-<script type="module" src="./game.js?v=9"></script>
+<script type="module" src="./game.js?v=10"></script>
 </body>
 </html>

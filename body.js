@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=9';
+import { TABLE } from './weapons.js?v=10';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;
@@ -147,6 +147,12 @@ export class Body {
     v1.multiplyScalar((now - want) / now * link.stiff / (a.loose + b.loose));
     a.at.addScaledVector(v1, a.loose);
     b.at.addScaledVector(v1, -b.loose);
+  }
+
+  /** How fast a joint moves right now. */
+  speedOf(name) {
+    const p = this.points[name];
+    return p.at.distanceTo(p.old) / STEP;
   }
 
   /** How far a held point is from the hand that holds it. */

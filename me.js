@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=9';
-import { makePersonLookReal, patch } from './looks.js?v=9';
-import { flightHits, frame, middleOf } from './reach.js?v=9';
-import { Soak } from './soak.js?v=9';
+import { makeWounds } from './blood.js?v=10';
+import { makePersonLookReal, patch } from './looks.js?v=10';
+import { flightHits, frame, middleOf } from './reach.js?v=10';
+import { Soak } from './soak.js?v=10';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -115,7 +115,17 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     soak = new Soak({ renderer, layers, bones, rest, parts, drip: (at) => blood().drop(at, v1.set(0, -0.1, 0), 0.0028) });
     layers.forEach(({ mesh, cloth }, i) => wounds.paintOn(mesh.material, soak.layers[i].texture, cloth));
     ready = true;
+    for (const [bone, thing] of worn) putOn(bone, thing);
   });
+
+  /** Something you wear: it was made to fit your body in its rest pose, and moves along with one of your bones. */
+  const worn = [];
+  function putOn(bone, thing) {
+    if (!ready) return void worn.push([bone, thing]);
+    thing.matrixAutoUpdate = false;
+    thing.matrix.copy(restInverse[bone]);
+    bones[bone].add(thing);
+  }
 
   /** Puts a bone the way it has to be in the room. `turned` is how far it is from the rest pose. */
   function setTurn(name, turned) {
@@ -345,13 +355,13 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       const weapon = grip?.userData.weapon, holding = grip?.userData.holding;
       const wanted = weapon ? 1 : holding ? 0.8 : one.name === 'index' ? Math.max(squeeze, trigger) : squeeze;
       one.amount = damp(one.amount, side.tracked ? wanted : 0.25, CLOSING_SPEED, seconds);
-      q3.slerpQuaternions(one.open, holding || weapon?.isLong ? one.hold : one.fist, one.amount);
+      q3.slerpQuaternions(one.open, holding || weapon ? one.hold : one.fist, one.amount);
       one.bone.quaternion.slerp(q3, Math.min(seconds * 24, 1));
     }
   }
 
   const me = {
-    object: root, bones, wounds, sides,
+    object: root, bones, wounds, sides, putOn,
     get ready() { return ready; },
     get soak() { return soak; },
     get yaw() { return yaw; },

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makePath } from './weapons.js?v=9';
+import { makePath } from './weapons.js?v=10';
 
 // What your hands do: whether they are a fist, and how fast they move. How they look is in me.js.
 const KNUCKLES = new THREE.Vector3(-0.012, -0.026, -0.002);  // the front of the fist, in the left hand (the right one is mirrored)
@@ -21,10 +21,10 @@ export function makeHands(grips, player) {
       cooling: 0,
       get side() { return grip.userData.side; },
       get weapon() { return grip.userData.weapon ?? null; },
-      /** Whether a punch counts right now: a closed fist, bare or with knuckle dusters. */
+      /** Whether a punch counts right now: a closed, empty fist. */
       get isFist() {
         const squeeze = grip.userData.gamepad?.buttons[1]?.value ?? 0;
-        return grip.visible && squeeze > IS_FIST && !hand.weapon?.isLong && !grip.userData.holding;
+        return grip.visible && squeeze > IS_FIST && !hand.weapon && !grip.userData.holding;
       },
       update(seconds) {
         if (seconds <= 0) return;

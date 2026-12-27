@@ -1,51 +1,49 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=9';
+import { makeCoat } from './blood.js?v=10';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it
 const GRAB_TIME = 0.09;        // seconds it takes to settle in your hand
 const GRAVITY = 9.8;
-const LOST_AFTER = 12;         // seconds: a weapon you left far behind goes back to where it started
-const LOST_DISTANCE = 4;
+const APPEARS_IN = 0.2;        // seconds it takes a weapon to appear or disappear
 
-// The table with weapons on it. You and the enemies can't walk through it.
+// The table. You can put your weapon on it. You and the enemies can't walk through it.
 export const TABLE = { x: -0.1, z: -1.2, width: 0.95, depth: 0.48, height: 0.861 };
 
 // A held blade points out past your thumb, with its edge facing forward.
 const POINTING = new THREE.Quaternion()
   .setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2)
   .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
-// The knuckle dusters are modelled in your hand. This turns them so their long side is Y and their flat side Z, like the blades.
-const WORN = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
-  new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
-
-const TIP_DOWN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
 const FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
-const FLAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-const turned = (q, angle) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle).multiply(q);
 
 /*
+ * name, note: what the watch says about it
  * handle: height of the middle of the handle in the model      length: of the whole thing
  * hurts:  the part that hurts, from one point to another       safe: where the handle ends
- * thick:  how high it lies on the floor                        damage: compared to the sword
- * slice:  how well it cuts body parts off (1 is the sword)     wait: seconds before it can hurt again
- * twoHands: whether you can hold it with both hands at once
+ * lies:   how high it lies on the floor                        damage: compared to a normal sword
+ * slice:  how well it cuts body parts off (1 is a sword)       wait: seconds before it can hurt again
+ * blunt:  it smashes instead of cuts                           stabs: you can push its point into somebody
+ * flat:   it cuts with its side and smacks with its flat       fat: how thick the part that hurts is
+ * wide:   half of how wide a stab wound is                     twoHands: you can hold it with both hands at once
  */
-const KINDS = {
-  sword: { file: 'sword', handle: 0.139, length: 1.05, safe: 0.25, hurts: [[0, 0.25], [0, 1.05]], thick: 0.022, bladeWide: 0.024, damage: 1, slice: 1, wait: 0.28, twoHands: true },
-  dagger: { file: 'dagger', handle: 0.079, length: 0.36, safe: 0.145, hurts: [[0, 0.145], [0, 0.36]], thick: 0.015, bladeWide: 0.0155, damage: 0.72, slice: 0.45, wait: 0.3 },
-  hammer: { file: 'hammer', handle: 0.10, length: 0.412, safe: 0.34, hurts: [[-0.085, 0.385], [0.084, 0.392]], thick: 0.019, damage: 1, slice: 0, blunt: true, fat: 0.02, wait: 0.34, twoHands: true },
-  dusters: { file: 'dusters', half: 0.055, thick: 0.007, damage: 1, wait: 0.2 },
+export const KINDS = {
+  longsword: { name: 'Long sword', note: 'cuts and stabs', handle: 0.205, length: 1.492, safe: 0.36, hurts: [[0, 0.37], [0, 1.492]], lies: 0.045, wide: 0.013, damage: 1.1, slice: 0.95, wait: 0.3, stabs: true, twoHands: true },
+  katana: { name: 'Katana', note: 'very sharp', handle: 0.166, length: 1.0, safe: 0.315, hurts: [[-0.008, 0.325], [-0.092, 1.0]], lies: 0.03, wide: 0.015, damage: 1.1, slice: 1.3, wait: 0.26, stabs: true, twoHands: true },
+  saber: { name: 'Saber', note: 'cuts deep', handle: 0.102, length: 0.937, safe: 0.205, hurts: [[0, 0.22], [0.045, 0.935]], lies: 0.013, wide: 0.021, damage: 1, slice: 1.1, wait: 0.26, stabs: true, twoHands: true },
+  machete: { name: 'Machete', note: 'quick cuts', handle: 0.12, length: 0.755, safe: 0.25, hurts: [[0.012, 0.26], [-0.012, 0.755]], lies: 0.022, wide: 0.022, damage: 0.9, slice: 1, wait: 0.22, stabs: true },
+  dagger: { name: 'Dagger', note: 'stab it or throw it', handle: 0.065, length: 0.346, safe: 0.125, hurts: [[0, 0.135], [0, 0.346]], lies: 0.013, wide: 0.014, damage: 0.72, slice: 0.45, wait: 0.26, stabs: true },
+  mace: { name: 'Mace', note: 'smashes', handle: 0.12, length: 0.63, safe: 0.44, hurts: [[0.008, 0.47], [0.011, 0.615]], lies: 0.045, fat: 0.04, damage: 1, slice: 0, wait: 0.32, blunt: true, twoHands: true },
+  warhammer: { name: 'War hammer', note: 'smashes hard', handle: 0.115, length: 0.711, safe: 0.56, hurts: [[-0.06, 0.61], [0.07, 0.61]], lies: 0.018, fat: 0.02, damage: 1.15, slice: 0, wait: 0.34, blunt: true, twoHands: true },
+  battleaxe: { name: 'Battle axe', note: 'chops parts off', handle: 0.115, length: 0.632, safe: 0.47, hurts: [[0.112, 0.50], [0.122, 0.632]], lies: 0.026, damage: 1.25, slice: 1.5, wait: 0.36, twoHands: true },
+  axe: { name: 'Axe', note: 'chops deep', handle: 0.121, length: 0.688, safe: 0.53, hurts: [[0.24, 0.55], [0.245, 0.685]], lies: 0.026, damage: 1.2, slice: 1.35, wait: 0.34, twoHands: true },
+  hatchet: { name: 'Hatchet', note: 'quick chops', handle: 0.062, length: 0.292, safe: 0.195, hurts: [[0.066, 0.212], [0.07, 0.285]], lies: 0.013, damage: 0.9, slice: 0.95, wait: 0.22 },
+  sledgehammer: { name: 'Sledgehammer', note: 'knocks them down', handle: 0.16, length: 1.006, safe: 0.90, hurts: [[-0.09, 0.96], [0.09, 0.96]], lies: 0.045, fat: 0.036, damage: 1.45, slice: 0, wait: 0.44, blunt: true, twoHands: true },
+  crowbar: { name: 'Crowbar', note: 'quick hits', handle: 0.14, length: 0.556, safe: 0.3, hurts: [[0, 0.33], [0.085, 0.55]], lies: 0.02, fat: 0.013, damage: 0.85, slice: 0, wait: 0.24, blunt: true, twoHands: true },
+  bat: { name: 'Baseball bat', note: 'quick and strong', handle: 0.125, length: 0.913, safe: 0.45, hurts: [[0, 0.48], [0, 0.89]], lies: 0.033, fat: 0.03, damage: 0.95, slice: 0, wait: 0.26, blunt: true, twoHands: true },
+  pickaxe: { name: 'Pickaxe', note: 'digs in deep', handle: 0.2, length: 1.116, safe: 0.98, hurts: [[0.02, 1.06], [0.284, 1.057]], lies: 0.035, wide: 0.012, damage: 1.35, slice: 0.4, wait: 0.42, stabs: true, twoHands: true },
+  shovel: { name: 'Shovel', note: 'cuts or smacks', handle: 0.34, length: 1.101, safe: 0.78, hurts: [[0, 0.82], [0, 1.10]], lies: 0.03, fat: 0.03, wide: 0.045, damage: 1, slice: 0.7, wait: 0.32, stabs: true, flat: true, twoHands: true },
 };
-
-const SPOTS = [
-  { kind: 'sword', at: [0.62, null, -1.15], turn: turned(TIP_DOWN, 0.15), stuck: 0.12, on: 0 },
-  { kind: 'dagger', at: [0.22, null, -1.14], turn: turned(TIP_DOWN, -0.3), stuck: 0.025, on: TABLE.height },
-  { kind: 'dusters', at: [-0.05, TABLE.height + 0.008, -1.08], turn: turned(FLAT, 1.35) },
-  { kind: 'dusters', at: [-0.26, TABLE.height + 0.008, -1.09], turn: turned(FLAT, 1.8) },
-  { kind: 'hammer', at: [-0.05, TABLE.height + 0.02, -1.28], turn: turned(FLAT, 1.42) },
-];
 
 export function makeWeapons(scene, player, floorSize) {
   const loader = new GLTFLoader();
@@ -55,60 +53,88 @@ export function makeWeapons(scene, player, floorSize) {
     scene.add(table);
   });
   const models = {};
-  const load = (file) => (models[file] ??= loader.loadAsync(`./models/${file}.glb`));
-  const weapons = SPOTS.map((spot) => makeWeapon(spot, load, scene, player, floorSize));
+  const load = (file) => (models[file] ??= loader.loadAsync(`./models/weapons/${file}.glb`).catch((error) => { delete models[file]; throw error; }));
+  const weapons = [];         // the one you use, and maybe an old one that is just disappearing
+  let current = null;
 
   return {
     all: weapons,
+    /** The weapon you use now, or null. */
+    get current() { return current; },
+    /**
+     * Another weapon: the old one disappears, and the new one appears in your hand. It stays there by itself until you
+     * squeeze and let go. `kind` is one of KINDS, or null for no weapon at all.
+     */
+    choose(kind, hand) {
+      current?.vanish();
+      current = kind ? makeWeapon(kind, load, scene, player, floorSize) : null;
+      if (current) {
+        weapons.push(current);
+        current.give(hand);
+      }
+      return current;
+    },
+    /** Gets a model ready before it is needed. */
+    prepare(kind) { return load(kind).then(() => true, () => false); },
     /** The nearest weapon a hand can reach, or null. You can take it anywhere: the handle, the blade or the head. */
     near(hand) {
       if (hand.userData.weapon) return null;
       let best = null;
       for (const weapon of weapons) {
+        if (weapon.leaving) continue;
         const gap = weapon.distanceTo(hand);
         if (gap < REACH && (!best || gap < best.gap)) best = { gap, weapon, take: () => weapon.hold(hand) };
       }
       return best;
     },
-    letGo(hand) { hand.userData.weapon?.letGo(hand); },
-    update(seconds, headAt) { for (const weapon of weapons) weapon.update(seconds, headAt); },
+    /** You squeeze a weapon that is already in your hand: from now on it falls when you let go. */
+    firm(hand) { hand.userData.weapon?.firm(hand); },
+    letGo(hand, always = false) { hand.userData.weapon?.letGo(hand, always); },
+    update(seconds) {
+      for (const weapon of [...weapons]) {
+        weapon.update(seconds);
+        if (weapon.finished) weapons.splice(weapons.indexOf(weapon), 1);
+        if (weapon.finished && weapon === current) current = null;
+      }
+    },
     /** Weapons that are left in somebody move along with him. */
     settle() { for (const weapon of weapons) weapon.settle(); },
   };
 }
 
-function makeWeapon(spot, load, scene, player, floorSize) {
-  const kind = KINDS[spot.kind];
-  const isLong = !!kind.length;
-  const low = isLong ? -kind.handle : -kind.half;                // its two ends, measured from where you hold it
-  const high = isLong ? kind.length - kind.handle : kind.half;
-  const coat = makeCoat(isLong
-    ? `(p.y - ${kind.safe.toFixed(3)}) / ${(kind.length - kind.safe).toFixed(3)}`
-    : '(0.045 - p.y) / 0.075');
+function makeWeapon(name, load, scene, player, floorSize) {
+  const kind = KINDS[name];
+  const low = -kind.handle;                // its two ends, measured from where you hold it
+  const high = kind.length - kind.handle;
+  const bloodFrom = Math.min(kind.safe, kind.length - 0.12);
+  const coat = makeCoat(bloodFrom, kind.length);
 
   const thing = new THREE.Group();   // its origin is where you hold it, and it points along +Y
   const model = new THREE.Group();
+  const looks = [];
   thing.add(model);
   scene.add(thing);
-  if (isLong) model.position.y = -kind.handle;
-  else model.quaternion.copy(WORN);
-  load(kind.file).then(({ scene: loaded }) => {
+  model.position.y = -kind.handle;
+  load(name).then(({ scene: loaded }) => {
+    if (weapon.finished) return;
     const copy = loaded.clone();
     copy.traverse((part) => {
       if (!part.isMesh) return;
       part.material = part.material.clone();
+      looks.push(part.material);
       part.castShadow = part.receiveShadow = true;
-      if (/Steel|Edge|Brass/.test(part.material.name)) coat.paintOn(part.material);
+      coat.paintOn(part.material);
     });
     model.add(copy);
-  });
+    showing = 0;
+  }, () => { weapon.finished = true; });
 
   const hands = [];                 // who holds it: { hand, at (how far along it), up (1: it points out past your thumb) }
   let settling = 1;                 // from 0 to 1 while it settles in your hand
   const grabPosition = new THREE.Vector3(), grabTurn = new THREE.Quaternion(), wantedPosition = new THREE.Vector3(), wantedTurn = new THREE.Quaternion();
   let falling = false;
   let lodged = null;                // where it sits, seen from the bone it is stuck in
-  let untouched = 0;
+  let showing = 0;                  // from 0 to 1 while it appears
   const speed = new THREE.Vector3();
   const spin = new THREE.Vector3();
 
@@ -117,17 +143,6 @@ function makeWeapon(spot, load, scene, player, floorSize) {
   const long = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
   const basis = new THREE.Matrix4();
   const line = new THREE.Line3();
-
-  function putBack() {
-    weapon?.stuck?.free();
-    lodged = null;
-    falling = false;
-    untouched = 0;
-    speed.set(0, 0, 0);
-    spin.set(0, 0, 0);
-    thing.quaternion.copy(spot.turn);
-    thing.position.set(spot.at[0], spot.at[1] ?? spot.on + high - spot.stuck, spot.at[2]);
-  }
 
   function distanceTo(hand) {
     thing.updateWorldMatrix(true, false);
@@ -140,7 +155,7 @@ function makeWeapon(spot, load, scene, player, floorSize) {
       nearest = Math.min(nearest, line.closestPointToPoint(position, true, side).distanceTo(position));
     };
     measure(0, low, 0, high);
-    if (kind.blunt) measure(...hurts[0], ...hurts[1]);
+    measure(...hurts[0], ...hurts[1]);
     return nearest;
   }
 
@@ -150,13 +165,14 @@ function makeWeapon(spot, load, scene, player, floorSize) {
     return THREE.MathUtils.clamp(thing.worldToLocal(hand.getWorldPosition(position)).y, low + 0.025, high - 0.03);
   }
 
-  function hold(hand) {
-    if (!isLong || !kind.twoHands) for (const one of [...hands]) release(one.hand); // you take it over from your other hand
-    let at = isLong ? placeOf(hand) : 0;
+  /** A hand takes it. `by` is where along the weapon, and `stays` keeps it in an open hand until you squeeze it. */
+  function hold(hand, by = null, stays = false) {
+    if (!kind.twoHands) for (const one of [...hands]) release(one.hand); // you take it over from your other hand
+    let at = by ?? placeOf(hand);
     if (hands.length) { // the second hand
       const first = hands[0].at;
       if (Math.abs(at - first) < 0.09) at = first + 0.09 < high - 0.03 ? first + 0.09 : first - 0.09;
-      hands.push({ hand, at, up: 1 });
+      hands.push({ hand, at, up: 1, stays: false });
       hand.userData.weapon = weapon;
       return;
     }
@@ -166,10 +182,37 @@ function makeWeapon(spot, load, scene, player, floorSize) {
     hand.attach(thing);
     // By the handle it always points out of your fist. Anywhere else you hold it the way you grabbed it.
     long.set(0, 1, 0).applyQuaternion(thing.quaternion);
-    const up = at < kind.safe - (kind.handle ?? 0) || long.z < 0 ? 1 : -1;
-    hands.push({ hand, at, up });
-    model.scale.x = !isLong && hand.userData.side === 'right' ? -1 : 1; // the dusters fit both hands
+    const up = at < kind.safe - kind.handle || long.z < 0 ? 1 : -1;
+    hands.push({ hand, at, up, stays });
     restart();
+  }
+
+  /** It appears in a hand, ready to use. */
+  function give(hand) {
+    hand.getWorldPosition(thing.position);
+    hand.getWorldQuaternion(thing.quaternion).multiply(POINTING);
+    hold(hand, 0, true);
+    settling = 1;
+  }
+
+  /** It disappears, wherever it is. */
+  function vanish() {
+    if (weapon.leaving) return;
+    weapon.stuck?.free();
+    lodged = null;
+    for (const one of [...hands]) release(one.hand);
+    falling = false;
+    weapon.leaving = true;
+    showing = 1;
+  }
+
+  function clean() {
+    scene.remove(thing);
+    for (const look of looks) {
+      for (const value of Object.values(look)) if (value?.isTexture) value.dispose(); // the graphics chip can forget these pictures now
+      look.dispose();
+    }
+    weapon.finished = true;
   }
 
   function restart() {
@@ -200,33 +243,33 @@ function makeWeapon(spot, load, scene, player, floorSize) {
     scene.attach(thing);
     path.restart();
     falling = true;
-    untouched = 0;
   }
 
-  function letGo(hand) {
-    if (hand) release(hand);
-    else for (const one of [...hands]) release(one.hand);
+  /** A hand lets go. A weapon that just appeared stays in your open hand, unless `always` is set. */
+  function letGo(hand, always = false) {
+    for (const one of [...hands]) if ((!hand || one.hand === hand) && (always || !one.stays)) release(one.hand);
+  }
+
+  function firm(hand) {
+    for (const one of hands) if (one.hand === hand) one.stays = false;
   }
 
   /** Keeps it in your hand at the place where you grabbed it. With two hands it points from one to the other. */
   function stayInHand(seconds) {
     const [first, second] = hands;
-    if (!isLong) wantedTurn.copy(WORN).invert();
-    else {
-      wantedTurn.copy(POINTING);
-      if (first.up < 0) wantedTurn.multiply(FLIP);
-      if (second) {
-        // where the other hand is, seen from this one
-        first.hand.worldToLocal(second.hand.getWorldPosition(position));
-        const apart = position.length();
-        const way = Math.sign(second.at - first.at) || 1;
-        const slide = first.at + way * THREE.MathUtils.clamp(apart, 0.07, 9);
-        second.at = THREE.MathUtils.clamp(slide, low + 0.02, high - 0.02); // your hand can slide along it
-        if (Math.abs(slide - second.at) > 0.22) release(second.hand);       // and slides off the end
-        else {
-          long.set(0, 1, 0).applyQuaternion(wantedTurn);
-          wantedTurn.premultiply(change.setFromUnitVectors(long, position.multiplyScalar(way / Math.max(apart, 0.001))));
-        }
+    wantedTurn.copy(POINTING);
+    if (first.up < 0) wantedTurn.multiply(FLIP);
+    if (second) {
+      // where the other hand is, seen from this one
+      first.hand.worldToLocal(second.hand.getWorldPosition(position));
+      const apart = position.length();
+      const way = Math.sign(second.at - first.at) || 1;
+      const slide = first.at + way * THREE.MathUtils.clamp(apart, 0.07, 9);
+      second.at = THREE.MathUtils.clamp(slide, low + 0.02, high - 0.02); // your hand can slide along it
+      if (Math.abs(slide - second.at) > 0.22) release(second.hand);       // and slides off the end
+      else {
+        long.set(0, 1, 0).applyQuaternion(wantedTurn);
+        wantedTurn.premultiply(change.setFromUnitVectors(long, position.multiplyScalar(way / Math.max(apart, 0.001))));
       }
     }
     wantedPosition.set(0, -first.at, 0).applyQuaternion(wantedTurn);
@@ -274,12 +317,12 @@ function makeWeapon(spot, load, scene, player, floorSize) {
     const edge = floorSize / 2;
     const overFloor = Math.abs(thing.position.x) < edge && Math.abs(thing.position.z) < edge;
     if (!overFloor || thing.position.y < -1) {
-      if (thing.position.y < -20) putBack(); // it fell off the baseplate
+      if (thing.position.y < -20) clean(); // it fell off the edge of the world
       return;
     }
     // It can land on the table too.
     const overTable = Math.abs(thing.position.x - TABLE.x) < TABLE.width / 2 && Math.abs(thing.position.z - TABLE.z) < TABLE.depth / 2;
-    const floor = (overTable && thing.position.y > TABLE.height - 0.08 ? TABLE.height : 0) + kind.thick;
+    const floor = (overTable && thing.position.y > TABLE.height - 0.08 ? TABLE.height : 0) + kind.lies;
 
     long.set(0, 1, 0).applyQuaternion(thing.quaternion);
     const lowest = thing.position.y + Math.min(long.y * low, long.y * high);
@@ -309,27 +352,30 @@ function makeWeapon(spot, load, scene, player, floorSize) {
     }
   }
 
-  const hurts = (kind.hurts ?? []).map(([x, y]) => [x, y - kind.handle]);
-  const path = isLong
-    ? makePath(thing, player, new THREE.Vector3(...hurts[0], 0), new THREE.Vector3(...hurts[1], 0))
-    : { restart() {}, follow() {} };
-  let weapon = null;
-  putBack();
+  const hurts = kind.hurts.map(([x, y]) => [x, y - kind.handle]);
+  const path = makePath(thing, player, new THREE.Vector3(...hurts[0], 0), new THREE.Vector3(...hurts[1], 0));
 
-  weapon = {
-    kind: spot.kind, damage: kind.damage, slice: kind.slice, blunt: !!kind.blunt, thick: kind.fat ?? 0, wait: kind.wait, isLong, object: thing, coat, path, hands,
-    bladeWide: kind.bladeWide,
-    stuck: null,  // what it is stuck in
-    cooling: 0,   // seconds until it can hurt again
-    dripping: 0,  // seconds it still drips
-    distanceTo, hold, letGo, putBack,
+  const weapon = {
+    kind: name, title: kind.name, damage: kind.damage, slice: kind.slice, blunt: !!kind.blunt, stabs: !!kind.stabs, flat: !!kind.flat, thick: kind.fat ?? 0, bladeWide: kind.wide,
+    wait: kind.wait, object: thing, coat, path, hands,
+    stuck: null,      // what it is stuck in
+    cooling: 0,       // seconds until it can hurt again
+    dripping: 0,      // seconds it still drips
+    leaving: false,   // it is disappearing
+    finished: false,  // it is gone
+    distanceTo, hold, give, vanish, letGo, firm, settle,
     /** Throws it with a speed. */
-    throwAt(way) { letGo(); speed.copy(way); spin.set(0, 0, 0); falling = true; path.restart(); },
-    get dangerous() { return isLong && !weapon.stuck && (hands.length > 0 || falling); },
-    settle,
-    update(seconds, headAt) {
+    throwAt(way) { letGo(null, true); speed.copy(way); spin.set(0, 0, 0); falling = true; path.restart(); },
+    get dangerous() { return !weapon.stuck && !weapon.leaving && (hands.length > 0 || falling); },
+    update(seconds) {
       if (seconds <= 0) return;
       weapon.cooling -= seconds;
+      showing = THREE.MathUtils.clamp(showing + (weapon.leaving ? -seconds : seconds) / APPEARS_IN, 0, 1);
+      thing.scale.setScalar(Math.max(showing * showing * (3 - 2 * showing), 0.001));
+      if (weapon.leaving) {
+        if (showing <= 0) clean();
+        return;
+      }
       if (weapon.stuck && !hands.length) { // you left it in him
         if (!lodged) {
           thing.updateMatrixWorld(true);
@@ -338,7 +384,6 @@ function makeWeapon(spot, load, scene, player, floorSize) {
           falling = false;
         }
         settle();
-        untouched = 0;
       } else if (lodged) {
         lodged = null;
         if (weapon.stuck) weapon.stuck.leave(false);
@@ -352,10 +397,6 @@ function makeWeapon(spot, load, scene, player, floorSize) {
         const steps = Math.ceil(seconds * 60); // small steps, so it can't fall through the table
         for (let i = 0; i < steps && falling; i++) fall(seconds / steps);
       }
-      else if (thing.position.distanceTo(headAt) > LOST_DISTANCE && !thing.quaternion.equals(spot.turn)) {
-        untouched += seconds;
-        if (untouched > LOST_AFTER) putBack();
-      }
       path.follow(seconds, hands.length > 0);
     },
   };
@@ -367,7 +408,7 @@ function makeWeapon(spot, load, scene, player, floorSize) {
  * Only swinging counts: running or turning around with it doesn't.
  */
 export function makePath(object, player, first, second) {
-  const path = { from: new THREE.Vector3(), to: new THREE.Vector3(), oldFrom: new THREE.Vector3(), oldTo: new THREE.Vector3(), edge: new THREE.Vector3(), restart, follow, speedAt };
+  const path = { from: new THREE.Vector3(), to: new THREE.Vector3(), oldFrom: new THREE.Vector3(), oldTo: new THREE.Vector3(), edge: new THREE.Vector3(), face: new THREE.Vector3(), restart, follow, speedAt };
   const reach = Math.max(first.distanceTo(second), 0.001);
   const near = [new THREE.Vector3(), new THREE.Vector3()], before = [new THREE.Vector3(), new THREE.Vector3()], speeds = [new THREE.Vector3(), new THREE.Vector3()];
   const step = new THREE.Vector3(), way = new THREE.Quaternion();
@@ -386,6 +427,7 @@ export function makePath(object, player, first, second) {
     path.from.copy(first).applyMatrix4(object.matrixWorld);
     path.to.copy(second).applyMatrix4(object.matrixWorld);
     path.edge.setFromMatrixColumn(object.matrixWorld, 0).normalize().add(path.from); // which way the flat of the blade lies
+    path.face.setFromMatrixColumn(object.matrixWorld, 2).normalize();                      // and which way it faces
     if (held) player.getWorldQuaternion(way);
     [path.from, path.to].forEach((point, i) => {
       before[i].copy(near[i]);

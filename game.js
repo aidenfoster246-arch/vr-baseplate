@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=9';
-import { makeCrowd } from './crowd.js?v=9';
-import { makeHands } from './hands.js?v=9';
-import { makeHealth } from './health.js?v=9';
-import { makeMe } from './me.js?v=9';
-import { keepOffTable, makeWeapons } from './weapons.js?v=9';
-import { SUN, makeWorld } from './world.js?v=9';
+import { makeBlood } from './blood.js?v=10';
+import { makeCrowd } from './crowd.js?v=10';
+import { makeHands } from './hands.js?v=10';
+import { makeHealth } from './health.js?v=10';
+import { makeMe } from './me.js?v=10';
+import { PEOPLE } from './people.js?v=10';
+import { makeWatch } from './watch.js?v=10';
+import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=10';
+import { SUN, makeWorld } from './world.js?v=10';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -18,7 +20,7 @@ const STICK_DEAD_ZONE = 0.15;  // ignore tiny thumbstick drift
 const EDGE_DISTANCE = 0.3;    // stop this far from the edge
 const TABLE_GAP = 0.16;       // how close you can walk to the table
 const BODY_REACH = 0.07;      // how close your hand must be to an enemy to grab him
-const FIRST_WAIT = 6;         // seconds you get to grab a weapon before the first enemy comes
+const FIRST_WAIT = 12;        // seconds you get to choose a weapon on your watch before the first enemy comes
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.xr.enabled = true;
@@ -44,10 +46,10 @@ const grips = [0, 1].map((i) => {
     grip.userData.side = data?.handedness;
   });
 
-  // Squeeze the grip button to grab: any part of a weapon, or any part of an enemy. With nothing near, it makes a fist.
+  // Squeeze the grip button to grab: any part of your weapon, or any part of an enemy. With nothing near, it makes a fist.
   grip.addEventListener('squeezestart', () => grab(grip));
   grip.addEventListener('squeezeend', () => letGo(grip));
-  grip.addEventListener('disconnected', () => letGo(grip));
+  grip.addEventListener('disconnected', () => letGo(grip, true));
   return grip;
 });
 const hands = makeHands(grips, player);
@@ -60,6 +62,7 @@ function buzz(hand, strength, milliseconds) {
 const palm = new THREE.Vector3();
 
 function grab(grip) {
+  weapons.firm(grip); // a weapon that just appeared in your hand: now you really hold it
   if (grip.userData.holding || grip.userData.weapon) return;
   const weapon = weapons.near(grip);
   const body = crowd.near(grip.getWorldPosition(palm), BODY_REACH);
@@ -73,8 +76,8 @@ function grab(grip) {
   }
 }
 
-function letGo(grip) {
-  weapons.letGo(grip);
+function letGo(grip, always = false) {
+  weapons.letGo(grip, always);
   grip.userData.holding?.letGo();
   grip.userData.holding = null;
 }
@@ -115,7 +118,7 @@ const blood = makeBlood({
   floorSize: BASEPLATE_SIZE,
   sheets: { splash: sheet('splash'), marks: sheet('splats') },
   sun: SUN,
-  catchers: () => [me, crowd.enemy, ...crowd.bodies].filter(Boolean), // drops can land on you too
+  catchers: () => [me, ...crowd.people, ...crowd.bodies], // drops can land on you too
 });
 const crowd = makeCrowd({
   scene,
@@ -136,14 +139,54 @@ const crowd = makeCrowd({
   },
 });
 const health = makeHealth(head, () => {
-  for (const grip of grips) letGo(grip);
+  for (const grip of grips) letGo(grip, true);
   crowd.stepBack(head);
 });
 
+// --- Your watch: choose a weapon, or who you want to fight
+const gripOf = (side) => grips.find((grip) => grip.userData.side === side);
+const share = (key) => { // how much of something he has, compared to the others
+  const all = PEOPLE.map((person) => person[key]);
+  const least = Math.min(...all), most = Math.max(...all);
+  return (person) => 0.15 + 0.85 * (person[key] - least) / (most - least);
+};
+const healthOf = share('health'), speedOf = share('speed'), powerOf = share('power');
+const watch = makeWatch({
+  scene, me, head,
+  buzz: (side, strength, milliseconds) => buzz(gripOf(side), strength, milliseconds),
+  pages: [
+    { title: 'Weapons', sheet: './textures/arms.webp', across: 3, cell: [384, 128], items: Object.entries(KINDS).map(([key, { name, note }]) => ({ key, name, note })) },
+    { title: 'Enemies', sheet: './textures/people.webp', across: 5, cell: [160, 160], items: PEOPLE.map((person) => ({ person, name: person.name, bars: [['health', healthOf(person)], ['speed', speedOf(person)], ['power', powerOf(person)]] })) },
+  ],
+  now: () => weapons.current?.title ?? 'fists',
+  pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
+  picked: (page, item) => (page === 0 ? pickWeapon(item) : pickEnemy(item)),
+});
+
+/** The weapon you had disappears, and the new one appears in the same hand. Picking what you already hold puts it away. */
+function pickWeapon({ key, name }) {
+  const old = weapons.current;
+  if (old?.kind === key && old.hands.length) {
+    weapons.choose(null);
+    return `${name} put away`;
+  }
+  let hand = old?.hands[0]?.hand ?? gripOf('right');
+  if (hand?.userData.holding) hand = grips.find((grip) => grip.userData.side && !grip.userData.holding) ?? hand; // that hand is holding somebody
+  if (!hand) return 'No controller found';
+  if (hand.userData.holding) letGo(hand);
+  weapons.choose(key, hand);
+  if (hand.userData.gamepad?.buttons[1]?.value > 0.5) weapons.firm(hand); // you are squeezing already
+  return `${name}: in your ${hand.userData.side} hand`;
+}
+
+function pickEnemy({ person, name }) {
+  return crowd.pick(person) ? `${name} is coming` : 'Three at once is the most';
+}
+
 /** Tries one of your attacks on everyone who can be hit, and returns how hard it landed. */
 function attack(tryOn) {
-  for (const target of [crowd.enemy, ...crowd.bodies]) {
-    const power = target ? tryOn(target) : 0;
+  for (const target of [...crowd.people, ...crowd.bodies]) {
+    const power = tryOn(target);
     if (power > 0) return power;
   }
   return 0;
@@ -167,7 +210,7 @@ function fight(seconds) {
       }
     }
     // A bloody weapon drips, and a fast swing flings the blood off it.
-    if (weapon.dripping > 0 && weapon.isLong) {
+    if (weapon.dripping > 0 && !weapon.leaving) {
       weapon.dripping -= seconds;
       const along = 0.35 + 0.65 * Math.random() ** 0.5;
       if (Math.random() < seconds * weapon.dripping * 2.6) blood.drop(dropAt.lerpVectors(weapon.path.from, weapon.path.to, along), dropSpeed, 0.0022 + Math.random() * 0.0022);
@@ -185,32 +228,30 @@ function fight(seconds) {
     // holding something that bleeds makes your hand red
     if (hand.grip.userData.holding && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
     if (!hand.isFist || hand.cooling > 0) continue;
-    const dusters = hand.weapon;
-    const power = attack((target) => target.punchWith(hand.path, !!dusters));
+    const power = attack((target) => target.punchWith(hand.path));
     if (power > 0) {
       hand.cooling = 0.24;
-      me.stain(hand.side, 'fist', (dusters ? 0.9 : 0.45) * power);
-      dusters?.coat.add(0.16 * power);
+      me.stain(hand.side, 'fist', 0.45 * power);
       buzz(hand.grip, 0.6 + 0.4 * power, 110);
     }
   }
 
   crowd.update(seconds, head, headAt, renderer.xr.isPresenting && !health.knockedOut);
   weapons.settle();
-  crowd.enemy?.keepOut(headAt, player.position);
+  crowd.keepOut(headAt, player.position);
   health.update(seconds);
   world.follow(headAt);
 }
 
-/** One hand's thumbstick (or trackpad), from -1 to 1, and whether its trigger is held. */
+/** One hand's thumbstick (or trackpad), from -1 to 1, whether its trigger is held, and whether its X (or A) button is. */
 function readStick(hand) {
   for (const source of renderer.xr.getSession()?.inputSources ?? []) {
     const axes = source.gamepad?.axes;
     if (source.handedness !== hand || !axes) continue;
     const [x, y] = axes.length >= 4 ? [axes[2], axes[3]] : [axes[0] ?? 0, axes[1] ?? 0];
-    return { x, y, trigger: source.gamepad.buttons[0]?.value > 0.5 };
+    return { x, y, trigger: source.gamepad.buttons[0]?.value > 0.5, button: !!source.gamepad.buttons[4]?.pressed };
   }
-  return { x: 0, y: 0, trigger: false };
+  return { x: 0, y: 0, trigger: false, button: false };
 }
 
 const looking = new THREE.Vector3();
@@ -259,7 +300,8 @@ function walk(seconds) {
 
 /** The right thumbstick turns you around, spinning about your own head. */
 function turnAround(seconds) {
-  turning += (soften(readStick('right').x) * TURN_SPEED - turning) * (1 - Math.exp(-seconds * 18));
+  const wanted = watch.open ? 0 : soften(readStick('right').x) * TURN_SPEED; // it turns the wheel of your watch when that is open
+  turning += (wanted - turning) * (1 - Math.exp(-seconds * 18));
   if (Math.abs(turning) < 0.5) return;
 
   const before = head.getWorldPosition(headPosition).clone();
@@ -293,9 +335,10 @@ renderer.setAnimationLoop((time) => {
     player.updateMatrixWorld(true);
   }
   holdOn(time / 1000);
-  weapons.update(seconds, headAt);
+  weapons.update(seconds);
   for (const hand of hands) hand.update(seconds);
   me.update(seconds, renderer.xr.isPresenting);
+  watch.update(seconds, renderer.xr.isPresenting, readStick('right'), readStick('left').button);
   fight(seconds);
   blood.update(seconds);
   renderer.render(scene, head);
@@ -335,7 +378,8 @@ enter.addEventListener('click', async () => {
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
     session.addEventListener('end', () => {
-      for (const grip of grips) letGo(grip);
+      for (const grip of grips) letGo(grip, true);
+      weapons.choose(null);
       health.reset();
       player.position.set(0, 0, 0);
       pace.set(0, 0, 0);
