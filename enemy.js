@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=20';
-import { Body } from './body.js?v=20';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=20';
-import { Chest } from './chest.js?v=20';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=20';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=20';
-import { skinTone } from './avatar.js?v=20';
-import { makeGloves } from './guns.js?v=20';
-import { Gashes, shareWounds } from './gashes.js?v=20';
-import { makePersonLookReal } from './looks.js?v=20';
-import { Piece } from './piece.js?v=20';
-import { flightHits, frame, reachTo } from './reach.js?v=20';
-import { Rope, makeTube } from './rope.js?v=20';
-import { Soak } from './soak.js?v=20';
-import { makeLimbs } from './limbs.js?v=20';
-import { Shape } from './shape.js?v=20';
-import { ATTACKS, makeBrain } from './minotaur.js?v=20';
-import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=20';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=20';
+import { makeWounds } from './blood.js?v=21';
+import { Body } from './body.js?v=21';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=21';
+import { Chest } from './chest.js?v=21';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=21';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=21';
+import { skinTone } from './avatar.js?v=21';
+import { makeGloves } from './guns.js?v=21';
+import { Gashes, shareWounds } from './gashes.js?v=21';
+import { makePersonLookReal } from './looks.js?v=21';
+import { Piece } from './piece.js?v=21';
+import { flightHits, frame, reachTo } from './reach.js?v=21';
+import { Rope, makeTube } from './rope.js?v=21';
+import { Soak } from './soak.js?v=21';
+import { makeLimbs } from './limbs.js?v=21';
+import { Shape } from './shape.js?v=21';
+import { ATTACKS, makeBrain } from './minotaur.js?v=21';
+import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=21';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=21';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -349,6 +349,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   const has = (bone) => !gone.has(bone) && !ends[bone];
   /** A boss doesn't die from one good stab, until he is nearly finished. */
   const mortal = () => !person.boss || health < person.health * 0.28;
+  let freeWay = true;
   const brain = person.boss ? (person.name === 'Bigfoot' ? makeBigfoot : makeBrain)({
     person, body, bones, rest, restInverse, actions, play, enter, noise,
     place: (name, target) => place(name, target),
@@ -370,6 +371,8 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     rock: (at) => effects?.holdRock?.(enemy, at),
     hurl(from, speed) { effects?.throwRock?.(from, speed); tell('hurl', from, speed); },
     canGrab: () => !!you?.carry,
+    /** Whether nothing stands between him and you. */
+    get free() { return freeWay; },
     alive: (target) => target.alive?.() ?? true,
   }) : null;
   const canStand = () => !halved && !broken.spine && ['l', 'r'].every((s) => has(`thigh_${s}`) && has(`calf_${s}`) && !broken[`leg_${s}`]);
@@ -499,12 +502,16 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     breather -= seconds;
     let wanted = 0;
 
-    if (brain && isUp()) wanted = you ? brain.think(seconds, distance, facing, you) : 0;
+    if (brain && isUp()) {
+      const next = distance > 2.6 ? aroundTable(body.position, headAt, d, 0.5 * person.girth) : headAt;
+      freeWay = next === headAt || Math.hypot(next.x - headAt.x, next.z - headAt.z) < 0.05;
+      wanted = you ? brain.think(seconds, distance, freeWay ? facing : Math.atan2(next.x - body.position.x, next.z - body.position.z), you) : 0;
+    }
     if (state === 'hunting' && calm) {
       if (still_) play('Idle', 0.3, 0.001);
       else wanted = stroll(seconds, headAt, distance, facing, limps);
     } else if (state === 'hunting' && !brain) {
-      const stop = distance <= punchFrom ? headAt : aroundTable(body.position, headAt, d);
+      const stop = distance <= punchFrom ? headAt : aroundTable(body.position, headAt, d, 0.42 * person.girth);
       yaw = turnTowards(yaw, Math.atan2(stop.x - body.position.x, stop.z - body.position.z), seconds * (holds.length > 1 ? 0.35 : held ? 2 : 6)); // you have him with both hands: he can hardly turn
       const lookingAtYou = Math.abs(turnTowards(yaw, facing, 9) - yaw) < 0.45;
       const hands = ['l', 'r'].filter(canPunch);

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { around, hits, keepOut } from './solids.js?v=21';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=20';
-import { Rope } from './rope.js?v=20';
+import { makeCoat } from './blood.js?v=21';
+import { Rope } from './rope.js?v=21';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it
@@ -11,6 +12,12 @@ const REAL_HAND = 1.3;         // the headset sees a quick real hand slower than
 const APPEARS_IN = 0.2;        // seconds it takes a weapon to appear or disappear
 
 // The table. You can put your weapon on it. You and the enemies can't walk through it.
+let tableModel = null;
+/** Every map has the table somewhere else. */
+export function moveTable(x = TABLE.x, z = TABLE.z) {
+  TABLE.x = x; TABLE.z = z;
+  tableModel?.position.set(x, 0, z);
+}
 export const TABLE = { x: -0.1, z: -1.2, width: 0.95, depth: 0.48, height: 0.861 };
 
 // A held blade points out past your thumb, with its edge facing forward.
@@ -82,6 +89,8 @@ export function makeWeapons(scene, player, floorSize, meets = null) {
     table.position.set(TABLE.x, 0, TABLE.z);
     table.traverse((part) => { part.castShadow = part.receiveShadow = true; });
     scene.add(table);
+    tableModel = table;
+    moveTable();
   });
   const models = {};
   const load = (file) => (models[file] ??= loader.loadAsync(`./models/weapons/${file}.glb`).catch((error) => { delete models[file]; throw error; }));
@@ -444,7 +453,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     }
     const steps = Math.min(Math.ceil(seconds / (slow * 0.3)), 24), step = seconds / steps;
     // a heavy thing is hard to start and hard to stop, but the air doesn't hold it back: it swings on
-    const pull = 1 / (slow * slow), brake = THREE.MathUtils.lerp(1.7, 1.12, Math.min(load / 4, 1)) / slow, drop = GRAVITY * 0.9 * Math.min(load / 2.5, 1.6);
+    const pull = 1 / (slow * slow), brake = THREE.MathUtils.lerp(1.7, 1.32, Math.min(load / 4, 1)) / slow, drop = GRAVITY * 0.55 * Math.min(load / 2.5, 1.6);
     const quick = slow * 0.38, pullAt = 1 / (quick * quick), brakeAt = 1.9 / quick;
     for (let i = 0; i < steps; i++) {
       change.copy(goal).multiply(turn.copy(weighs.turn).invert());
@@ -577,9 +586,17 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     thing.updateMatrixWorld(true);
   }
 
+  const before_ = new THREE.Vector3(), wallAt = new THREE.Vector3(), wallOut = new THREE.Vector3();
   function fall(seconds) {
+    before_.copy(thing.position);
     speed.y -= GRAVITY * (1 + 0.05 * Math.min(kind.mass, 8)) * seconds;           // heavy things look like they float when they fall at normal speed
     thing.position.addScaledVector(speed, seconds);
+    if (hits(before_, thing.position, 0.06, wallAt, wallOut)) { // it hits a wall and falls down in front of it
+      const into = speed.dot(wallOut);
+      thing.position.copy(wallAt);
+      if (into < 0) speed.addScaledVector(wallOut, -1.3 * into).multiplyScalar(0.6);
+      if (into < -2) weapon.landed?.(thing.position, Math.min(-into / 9, 1), kind);
+    }
     const angle = spin.length() * seconds;
     if (angle > 0) thing.quaternion.premultiply(change.setFromAxisAngle(up.copy(spin).normalize(), angle)).normalize();
 
@@ -814,6 +831,7 @@ export function edgeFirst(path, weapon, speed, least) {
 
 /** Moves `position` out of the table if `at` is inside it. Returns whether it did. */
 export function keepOffTable(at, position, gap) {
+  if (keepOut(at, position, gap)) return true;                 // the walls of the map
   const x = at.x - TABLE.x;
   const z = at.z - TABLE.z;
   const overX = TABLE.width / 2 + gap - Math.abs(x);
@@ -844,9 +862,9 @@ function tableBlocks(a, b, gap) {
 }
 
 /** Where to walk next to get from `from` to `to`: straight there, or first to a corner of the table. Fills `target`. */
-export function aroundTable(from, to, target) {
+export function aroundTable(from, to, target, gap = 0.4) {
   target.copy(to);
-  if (!tableBlocks(from, to, 0.3)) return target;
+  if (!tableBlocks(from, to, 0.3)) { around(from, target, gap); return target; }
   let shortest = Infinity;
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {

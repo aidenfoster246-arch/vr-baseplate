@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=20';
-import { NOISE } from './soak.js?v=20';
-import { TABLE } from './weapons.js?v=20';
+import { patch } from './looks.js?v=21';
+import { NOISE } from './soak.js?v=21';
+import { TABLE } from './weapons.js?v=21';
+import { hits as hitsWall } from './solids.js?v=21';
 
 // Blood you can see: open wounds, liquid that flies through the air, and what it leaves on everything it hits.
 const MAX_WOUNDS = 10;             // the ones you see around them in the skin,
@@ -351,6 +352,7 @@ export function makeBlood({ scene, floorSize, sheets, sun, catchers }) {
   const nothing = new THREE.Matrix4().makeScale(0, 0, 0);
   const time = { value: 0 };
 
+  const wallAt = new THREE.Vector3(), wallOut = new THREE.Vector3();
   // --- drops
   const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 7, 5), new THREE.MeshStandardMaterial({ color: DROP_COLOR, roughness: 0.12, metalness: 0 }), MAX_DROPS);
   drops.frustumCulled = false;
@@ -786,6 +788,13 @@ void main() {
         continue;
       }
       const onFloor = Math.abs(x) < edge && Math.abs(z) < edge;
+      if (y > 0.02 && hitsWall(vector3.copy(one.at).addScaledVector(one.speed, -seconds), one.at, 0, wallAt, wallOut)) { // on a wall, a car, or the edge of the arena
+        const size = one.spray || 0.02 + one.size * 16;
+        wallAt.addScaledVector(wallOut, 0.006);
+        mark(wallAt.x, wallAt.y, wallAt.z, size, size * 1.4, Math.random() * 6.28, one.spray ? 12 : pick([1, 2, 8]), wallOut.y ? null : wallOut);
+        hide(one, i);
+        continue;
+      }
       if (onFloor && y < 0.004) {
         splat(one, 0);
         hide(one, i);
@@ -870,5 +879,14 @@ void main() {
     chunks(new THREE.Vector3(0, -1.5, -floorSize / 2 - 6), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0), 1, 0.01, 1);
   }
 
-  return { drop, squirt, stopJet, spray, chunks, fling, pool, smear, footprint, wetAt, mark, update, warmUp, pools };
+  /** All blood in the room is gone. */
+  function clear() {
+    marks.count = 0;
+    nextMark = 0;
+    pools.length = 0;
+    for (const one of flying) one.alive = false;
+    for (const one of bits) { one.alive = false; one.mesh.setMatrixAt(one.i, nothing); one.mesh.instanceMatrix.needsUpdate = true; }
+  }
+
+  return { clear, drop, squirt, stopJet, spray, chunks, fling, pool, smear, footprint, wetAt, mark, update, warmUp, pools };
 }

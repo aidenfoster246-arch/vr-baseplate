@@ -94,10 +94,10 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
         const side = Math.min(w - 14, h - (item.bars ? 66 : 48));
         if (image) { pen.save(); pen.beginPath(); pen.roundRect(x + (w - side) / 2, y + 7, side, side, 10); pen.clip(); pen.drawImage(image, ...from, x + (w - side) / 2, y + 7, side, side); pen.restore(); }
         text(item.name, x + w / 2, y + side + 36, fit(pen, item.name, w - 14, 27, 700), INK, 700, 'center');
-        (item.bars ?? []).forEach(([, amount, color], k) => {
+        (item.bars ?? []).forEach(([, amount], k) => {   // health, speed, power
           const long = (w - 28 - 12) / 3, at = x + 14 + k * (long + 6);
           box(at, y + h - 17, long, 7, 3, LINE);
-          box(at, y + h - 17, Math.max(long * amount, 4), 7, 3, color);
+          box(at, y + h - 17, Math.max(long * amount, 4), 7, 3, ['#e5645a', '#6fb6e6', '#e9b949'][k]);
         });
       } else {
         const wide = w - 20, high = wide * ch / cw;

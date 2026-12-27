@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=20';
-import { makeNet } from './net.js?v=20';
-import { ANYONE, PEOPLE } from './people.js?v=20';
-import { KINDS } from './weapons.js?v=20';
-import { WEARS } from './avatar.js?v=20';
+import { JOINTS } from './body.js?v=21';
+import { makeNet } from './net.js?v=21';
+import { ANYONE, PEOPLE } from './people.js?v=21';
+import { KINDS } from './weapons.js?v=21';
+import { WEARS } from './avatar.js?v=21';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -87,7 +87,8 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message in your menu, `changed` is called when
  * the page of the menu has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {} }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, map = null }) {
+  let mapTurn = 0;             // how often somebody chose another map in this room: the last choice counts
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
   let look = Math.floor(Math.random() * PEOPLE.length), wear = 'none', chosen = false;
@@ -100,7 +101,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion();
 
   const net = makeNet({
-    hello: () => ({ look, wear, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking }),
+    hello: () => ({ look, wear, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
     joined, left, message, voice,
     info: gotInfo,
     move: gotMove,
@@ -214,6 +215,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     other.wear = WEARS.some((one) => one.key === info.wear) ? info.wear : 'none';
     if (Array.isArray(info.limbs)) other.lost = info.limbs.slice(0, 8);
     other.talks = !!info.mic;
+    // everybody in a room is on the same map
+    if (map && typeof info.map === 'string' && isNumber(info.turn) && (info.turn > mapTurn || (info.turn === mapTurn && info.map !== map.now && id < net.me))) { mapTurn = Math.min(info.turn, 9999); map.go(info.map); }
     other.alive = info.alive !== false;
     const size = isNumber(info.size) ? THREE.MathUtils.clamp(info.size, 0.75, 1.25) : 1;
     if (other.look === look && !chosen && net.me > id) { // two of you look the same: one of you becomes somebody else
@@ -597,7 +600,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   // ---------------------------------------------------------------- messages
 
   function message(id, what) {
-    if (what.t === 'do') gotDo(id, what);
+    if (what.t === 'gate') map?.gate();
+    else if (what.t === 'do') gotDo(id, what);
     else if (what.t === 'spawn') gotSpawn(id, what);
     else if (what.t === 'hold') gotHold(id, what);
     else if (what.t === 'drop') { others.get(id)?.holds.get(what.h)?.letGo(); others.get(id)?.holds.delete(what.h); }
@@ -704,6 +708,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
 
   /** You are on your own again: the enemies of the others go away, yours stay. */
   function leaveOthers() {
+    mapTurn = 0;
     for (const thing of [...things.values()]) if (!mine(thing)) forget(thing);
     told.fill(null);
   }
@@ -711,7 +716,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   function picked(item) {
     if (net.busy) return 'Just a moment…';
     switch (item.key) {
-      case 'create': enter(net.create); return 'Connecting…';
+      case 'create': mapTurn = 1; enter(net.create); return 'Connecting…';
       case 'public': enter(net.joinPublic); return 'Connecting…';
       case 'type': typing = ''; changed(); return 'Pick 5 numbers';
       case 'digit': {
@@ -758,6 +763,9 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     get look() { return PEOPLE[look]; },
     get wear() { return wear; },
     /** You are somebody else now. */
+    /** You chose another map: the others come along. */
+    mapChosen() { mapTurn += 1; if (net.room) net.hello(); },
+    gate() { if (net.room) net.send({ t: 'gate' }); },
     become(person, what) { look = person; wear = what; chosen = true; if (net.room) net.hello(); },
     /** You lost an arm or a leg, or it grows. */
     limbs() { if (net.room && others.size) net.send({ t: 'limbs', l: me.limbs.write() }); },

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=20';
+import { TABLE } from './weapons.js?v=21';
+import { nearby, solids } from './solids.js?v=21';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;
@@ -40,6 +41,7 @@ export class Body {
     this.light = 1;           // less than 1: he is easier to lift
     this.broken = {};         // 'l' and 'r' arms and legs that bend every way: { arm_l: true, leg_r: true }
     this.halved = false;
+    this.walls = [];          // houses and cars close to him
     this.inner = false;       // he only moves himself: muscles can't lift a whole body off the floor
     this.bumps = [];          // joints that hit something hard: { name, speed, table, way }
     this.folded = false;      // his hands are at his own throat, so his elbows point down and to the front
@@ -143,6 +145,7 @@ export class Body {
    */
   update(seconds, muscle, floor = 0) {
     this.left = Math.min(this.left + seconds, 0.05);
+    nearby((this.points.pelvis ?? this.list[0]).at, 3, this.walls);
     while (this.left >= STEP) {
       this.left -= STEP;
       this.step(muscle, floor);
@@ -308,6 +311,17 @@ export class Body {
   }
 
   collide(p, floor) {
+    for (const box of this.walls) { // houses and cars: he can lie on top of a car too
+      const left = p.at.x - box.x0 + p.thick, right = box.x1 + p.thick - p.at.x, near = p.at.z - box.z0 + p.thick, far = box.z1 + p.thick - p.at.z, up = box.high + p.thick - p.at.y;
+      if (left <= 0 || right <= 0 || near <= 0 || far <= 0 || up <= 0) continue;
+      const least = Math.min(left, right, near, far);
+      if (up < 0.14 || (up < least && box.high < 2)) { this.touch(p, box.high, true); continue; }
+      if (least === left) p.at.x -= left; else if (least === right) p.at.x += right; else if (least === near) p.at.z -= near; else p.at.z += far;
+    }
+    if (solids.ring && p.at.y < solids.ring.high) {
+      const far = Math.hypot(p.at.x, p.at.z), most = solids.ring.r - p.thick;
+      if (far > most && !(solids.ring.doors ?? []).some((door) => Math.abs(p.at.x - door.x) < door.half + 0.3 && p.at.z * door.side > (door.open ? 0 : solids.ring.r + 0.4))) { p.at.x *= most / far; p.at.z *= most / far; }
+    }
     const x = p.at.x - TABLE.x, z = p.at.z - TABLE.z;
     const overX = TABLE.width / 2 + p.thick - Math.abs(x), overZ = TABLE.depth / 2 + p.thick - Math.abs(z);
     if (overX > 0 && overZ > 0 && p.at.y < TABLE.height + p.thick) {

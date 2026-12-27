@@ -13,11 +13,13 @@ export function makeSound(head) {
   const lastOne = {}, lastTime = {};
   const at = new THREE.Vector3(), ahead = new THREE.Vector3(), turn = new THREE.Quaternion();
   const file = Promise.all([
-    fetch('./sounds/fight.ogg?v=20').then((answer) => answer.arrayBuffer()),
-    fetch('./sounds/fight.json?v=20').then((answer) => answer.json()),
+    fetch('./sounds/fight.ogg?v=21').then((answer) => answer.arrayBuffer()),
+    fetch('./sounds/fight.json?v=21').then((answer) => answer.json()),
   ]).catch((error) => { console.warn('No sound.', error); return null; });
 
-  const air = fetch('./sounds/air.ogg?v=20').then((answer) => answer.arrayBuffer()).catch(() => null);
+  let birds = null, birdsWant = 1;
+  const packs = {};
+  const air = fetch('./sounds/air.ogg?v=21').then((answer) => answer.arrayBuffer()).catch(() => null);
   /** Birds and a bit of wind, all around you, for as long as you play. */
   async function startAir() {
     const got = await air;
@@ -26,7 +28,8 @@ export function makeSound(head) {
     loop.buffer = await context.decodeAudioData(got);
     loop.loop = true;
     volume.gain.setValueAtTime(0, context.currentTime);
-    volume.gain.linearRampToValueAtTime(0.5, context.currentTime + 4);
+    volume.gain.linearRampToValueAtTime(0.5 * birdsWant, context.currentTime + 4);
+    birds = volume;
     loop.connect(volume).connect(context.destination);
     loop.start();
   }
@@ -61,7 +64,7 @@ export function makeSound(head) {
       lastOne[kind] = i;
       lastTime[kind] = now;
       const source = context.createBufferSource(), volume = context.createGain();
-      source.buffer = picture;
+      source.buffer = list.picture ?? picture;
       source.playbackRate.value = pitch * (0.93 + Math.random() * 0.14);
       volume.gain.value = Math.min(loud, 1.4) * 1.5;
       source.connect(volume);
@@ -79,6 +82,36 @@ export function makeSound(head) {
       sound.recent.push(kind);
       if (sound.recent.length > 40) sound.recent.shift();
     },
+    /** More sounds, for a map. */
+    load(name) {
+      return (packs[name] ??= Promise.all([fetch(`./sounds/${name}.ogg?v=21`).then((answer) => answer.arrayBuffer()), fetch(`./sounds/${name}.json?v=21`).then((answer) => answer.json())]).then(async ([data, kinds]) => {
+        while (!context) await new Promise((done) => setTimeout(done, 200));
+        const made = await context.decodeAudioData(data);
+        for (const [kind, list] of Object.entries(kinds)) { places[kind] = list; list.picture = made; }
+      }).catch((error) => console.warn('No sound for this map.', error)));
+    },
+    /** Something that goes on and on. */
+    loop(kind) {
+      let source = null, gain = null, stopped = false, wants = 0;
+      const begin = () => {
+        if (stopped || source) return;
+        if (!context || !places[kind]) return void setTimeout(begin, 400);
+        const [[start, long]] = places[kind];
+        source = context.createBufferSource(); gain = context.createGain();
+        source.buffer = places[kind].picture ?? picture;
+        source.loop = true; source.loopStart = start; source.loopEnd = start + long;
+        gain.gain.value = 0;
+        source.connect(gain).connect(out);
+        source.start(0, start);
+      };
+      begin();
+      return {
+        volume(much) { wants = much; gain?.gain.setTargetAtTime(wants, context.currentTime, 0.35); },
+        stop() { stopped = true; try { source?.stop(); gain?.disconnect(); } catch { /* it never started */ } },
+      };
+    },
+    /** How loud the birds and the wind are. */
+    birds(much) { birdsWant = much; birds?.gain.setTargetAtTime(0.5 * much, context.currentTime, 0.8); },
     /** An engine: `set(throttle, where)` makes it run, from 0 (off) to 1. */
     engine() {
       let parts = null;

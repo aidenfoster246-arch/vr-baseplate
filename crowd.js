@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=20';
-import { makeAnimal } from './animals.js?v=20';
-import { makeEnemy } from './enemy.js?v=20';
-import { PEOPLE } from './people.js?v=20';
-import { dress } from './avatar.js?v=20';
-import { getReady, isSending, sendPictures } from './smooth.js?v=20';
+import { countModels } from './gashes.js?v=21';
+import { makeAnimal } from './animals.js?v=21';
+import { makeEnemy } from './enemy.js?v=21';
+import { PEOPLE } from './people.js?v=21';
+import { dress } from './avatar.js?v=21';
+import { getReady, isSending, sendPictures } from './smooth.js?v=21';
 
 // Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -37,7 +37,7 @@ function resize(gltf, by) {
  * `targets()` tells who the enemies can go after: [{ at, zone, hit }]. `most(n)` can lower how many there may be at once,
  * and `came`, `sinks` and `goes` are called with your own enemies, so other players hear about them.
  */
-export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, targets = null, most = (n) => n, came = null, sinks = null, goes = null, sound = null, effects = null }) {
+export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, targets = null, most = (n) => n, came = null, killed = null, sinks = null, goes = null, sound = null, effects = null }) {
   const loader = new GLTFLoader();
   countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
@@ -244,6 +244,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
 
       for (const one of people.filter((each) => each.state === 'dead')) {
         kills += 1;
+        killed?.(one);
         people.splice(people.indexOf(one), 1);
         bodies.push(one);
         const own = bodies.filter((each) => !each.puppet && !each.sinking);

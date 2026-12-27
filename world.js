@@ -111,7 +111,10 @@ export function makeWorld(scene, renderer, size) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
-  const world = { reflections: { value: null } };
+  const world = { reflections: { value: null }, airfield: new THREE.Group() };
+  const field = world.airfield;
+  field.userData.map = true;
+  scene.add(field);
   const skyPicture = loader.load('./textures/sky.webp', (texture) => renderer.initTexture(texture));
   skyPicture.colorSpace = THREE.SRGBColorSpace;
   skyPicture.wrapS = THREE.RepeatWrapping;
@@ -119,7 +122,7 @@ export function makeWorld(scene, renderer, size) {
   skyPicture.minFilter = THREE.LinearFilter;
   const sky = makeDome(new THREE.MeshBasicMaterial({ map: skyPicture, side: THREE.DoubleSide, toneMapped: false, fog: false, depthWrite: false }), SKY_SIZE);
   sky.renderOrder = -10;
-  scene.add(sky);
+  field.add(sky);
 
   // The photo also lights everything: shadows turn blue-ish, and metal and wet eyes mirror the trees and the clouds. Its light was
   // measured with a camera, so it is right. The sun itself isn't in there, because that is a light of its own.
@@ -134,8 +137,7 @@ export function makeWorld(scene, renderer, size) {
     world.reflections.value = maker.fromEquirectangular(around).texture;
     maker.dispose();
     around.dispose();
-    scene.environment = world.reflections.value;
-    scene.environmentIntensity = 1;
+    if (!chosen) scene.environment = world.reflections.value;
     world.onSky?.();
   });
 
@@ -180,13 +182,13 @@ export function makeWorld(scene, renderer, size) {
   };
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), makeConcrete(size / TILE));
   plate.receiveShadow = true;
-  scene.add(plate, makeWeeds(size));
+  field.add(plate, makeWeeds(size));
 
   // Behind the wall the concrete goes on, and fades into that of the photo.
   const edge = edgeShape(size, BEYOND), further = makeConcrete(1, { transparent: true, vertexColors: true, depthWrite: false });
   const ring = new THREE.Mesh(edge, further);
   ring.renderOrder = -5;
-  scene.add(ring);
+  field.add(ring);
 
   // A low wall around the edge, so it's clear where the ground ends.
   const wallMaterial = new THREE.MeshStandardMaterial({ map: picture(renderer, 'ground', { repeat: 1 }), normalMap: picture(renderer, 'ground_normal', { color: false }), roughness: 0.92, color: '#b9b4aa' });
@@ -198,16 +200,36 @@ export function makeWorld(scene, renderer, size) {
     place.updateMatrix();
     wall.setMatrixAt(i, place.matrix);
   }
-  scene.add(wall);
+  field.add(wall);
 
   /** Keeps the shadows around a point. It moves in small steps so shadow edges don't shimmer. */
   world.follow = (point) => {
     if (world.level >= 2 && ++frame % world.level === 0) renderer.shadowMap.needsUpdate = true; // every second or third picture
     sun.target.position.set(Math.round(point.x / step) * step, 0, Math.round(point.z / step) * step);
-    sun.position.copy(sun.target.position).addScaledVector(SUN, 26);
-    sky.position.set(point.x, 0, point.z);
+    sun.position.copy(sun.target.position).addScaledVector(SUN, chosen?.away ?? 26);
+    (chosen?.sky ?? sky).position.set(point.x, 0, point.z);
   };
   world.sun = sun;
+
+  let chosen = null;
+  const HERE = SUN.clone();
+  /** The light of another map: { sun, color, strength, exposure, light, sky, fog, away }. Without it the light of the airfield comes back. */
+  world.use = (map) => {
+    chosen = map;
+    SUN.copy(map?.sun ?? HERE);                  // everything that needs to know where the sun is looks here
+    sun.color.setRGB(...(map?.color ?? [1, 0.80, 0.61]));
+    sun.intensity = map?.strength ?? 6.2;
+    renderer.toneMappingExposure = map?.exposure ?? EXPOSURE;
+    scene.environment = map?.light ?? world.reflections.value;
+    scene.environmentIntensity = map?.shade ?? 1;
+    const [near, far, color] = map?.fog ?? [40, 1400, HAZE];
+    scene.fog.near = near; scene.fog.far = far; scene.fog.color.set(color);
+    // houses and stands are high: their shadows start further away
+    sun.shadow.camera.far = (map?.away ?? 26) + 34;
+    sun.shadow.bias = -0.0004 * 60 / sun.shadow.camera.far;
+    sun.shadow.camera.updateProjectionMatrix();
+    renderer.shadowMap.needsUpdate = true;
+  };
 
   /**
    * Makes the shadows simpler, for when the headset can't keep up. 0 is the best, 3 the simplest. It never changes how anything is

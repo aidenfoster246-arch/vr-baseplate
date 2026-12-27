@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { handFrame } from './realhands.js?v=20';
-import { TABLE } from './weapons.js?v=20';
+import { handFrame } from './realhands.js?v=21';
+import { TABLE } from './weapons.js?v=21';
+import { reach } from './solids.js?v=21';
 
 // The Glock 19 and the boxing gloves. Everything is in metres and seconds. Seen from the gun, X is where it points, Y is up and Z is right.
 const ROUNDS = 15;
@@ -23,6 +24,7 @@ const floorAt = (at) => (Math.abs(at.x - TABLE.x) < TABLE.width / 2 && Math.abs(
  * `targets()` gives everybody who can be hit, `fired(from, way)` tells the other players, and `hint(text)` shows a few words.
  * `noTable` is where nothing stops a bullet.
  */
+const wallOut = new THREE.Vector3();
 export function makeGuns({ scene, weapons, targets, sound, sparks, buzz, fired = () => {}, hint = () => {} }) {
   const casings = [];
   let shells = null, next = 0;
@@ -101,6 +103,8 @@ export function makeGuns({ scene, weapons, targets, sound, sparks, buzz, fired =
     end.copy(start).addScaledVector(way, (TABLE.height - start.y) / way.y);
     const onTable = Math.abs(way.y) > 0.001 && (TABLE.height - start.y) / way.y > 0 && Math.abs(end.x - TABLE.x) < TABLE.width / 2 && Math.abs(end.z - TABLE.z) < TABLE.depth / 2 && (TABLE.height - start.y) / way.y < stops;
     if (onTable) stops = (TABLE.height - start.y) / way.y;
+    const wall = reach(start, way, stops, wallOut), onWall = wall < stops;
+    if (onWall) stops = wall;
     let power = 1;
     for (const { target, far } of hits) {
       if (far > stops || power < 0.4) break;
@@ -109,7 +113,8 @@ export function makeGuns({ scene, weapons, targets, sound, sparks, buzz, fired =
     }
     if (power > 0.6 && stops < FAR) {
       end.copy(start).addScaledVector(way, stops);
-      if (onTable) sparks.burst(end, v3.set(0, 1, 0), 0.12);
+      if (onWall) { sparks.burst(end, wallOut, 0.3); sound.play('crunch', end, 0.5, 1.5); }
+      else if (onTable) sparks.burst(end, v3.set(0, 1, 0), 0.12);
       else sparks.dust(end.x, end.z, 0.28);
     }
     fired(from.clone(), way.clone());

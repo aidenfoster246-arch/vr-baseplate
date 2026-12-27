@@ -211,7 +211,7 @@ export function makeBrain(him) {
       if (!greeted) { greeted = true; breather = 0; him.say('roar', him.place('head', v1), 1.3, 0.85); } // he has seen you, and here he comes
       if (next && distance < MOVES[next].far + 0.3) { const now = next; next = null; start(now); return 0; }
       next = null;
-      if (distance > MOVES.Rock.near && sinceRock > 5 && breather < 0 && Math.abs(aside) < 0.3 && !him.broken('r') && Math.random() < seconds * (distance > 11 ? 1.1 : 0.4)) { sinceRock = 0; start('Rock'); return 0; }
+      if (distance > MOVES.Rock.near && sinceRock > 5 && breather < 0 && him.free && Math.abs(aside) < 0.3 && !him.broken('r') && Math.random() < seconds * (distance > 11 ? 1.1 : 0.4)) { sinceRock = 0; start('Rock'); return 0; }
       if (breather < 0) {
         const name = choose(distance, aside);
         if (name) {

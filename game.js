@@ -1,25 +1,27 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=20';
-import { Chest } from './chest.js?v=20';
-import { makeRocks } from './rocks.js?v=20';
-import { makeCrowd } from './crowd.js?v=20';
-import { makeHands } from './hands.js?v=20';
-import { makeHealth } from './health.js?v=20';
-import { dress, makeAvatars } from './avatar.js?v=20';
-import { makeGuns } from './guns.js?v=20';
-import { makeHint } from './hint.js?v=20';
-import { makeMe } from './me.js?v=20';
-import { makeMenu } from './menu.js?v=20';
-import { makeOnline } from './online.js?v=20';
-import { EDGE_TURNED } from './enemy.js?v=20';
-import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=20';
+import { makeBlood } from './blood.js?v=21';
+import { Chest } from './chest.js?v=21';
+import { makeRocks } from './rocks.js?v=21';
+import { MAPS, makeMaps } from './maps.js?v=21';
+import { hits as hitsWall, keepOut } from './solids.js?v=21';
+import { makeCrowd } from './crowd.js?v=21';
+import { makeHands } from './hands.js?v=21';
+import { makeHealth } from './health.js?v=21';
+import { dress, makeAvatars } from './avatar.js?v=21';
+import { makeGuns } from './guns.js?v=21';
+import { makeHint } from './hint.js?v=21';
+import { makeMe } from './me.js?v=21';
+import { makeMenu } from './menu.js?v=21';
+import { makeOnline } from './online.js?v=21';
+import { EDGE_TURNED } from './enemy.js?v=21';
+import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=21';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=20';
-import { drawOnce, sendNext } from './smooth.js?v=20';
-import { makeSound } from './sound.js?v=20';
-import { makeSparks } from './sparks.js?v=20';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=20';
-import { SUN, makeWorld } from './world.js?v=20';
+import { makeRealHands } from './realhands.js?v=21';
+import { drawOnce, sendNext } from './smooth.js?v=21';
+import { makeSound } from './sound.js?v=21';
+import { makeSparks } from './sparks.js?v=21';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=21';
+import { SUN, makeWorld } from './world.js?v=21';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -269,7 +271,51 @@ function yourGuards() {
   return guards;
 }
 
-const rocks = makeRocks({ scene, sound, dust: sparks.dust, shake, edge: BASEPLATE_SIZE / 2, you: () => (health.knockedOut ? null : yourself), hit: (...how) => hitYou(...how) });
+// --- The maps
+const maps = makeMaps({ scene, renderer, head, world, sound, shake, dust: sparks.dust });
+const STARTS = { airfield: [0, 0], city: [0, 4], coliseum: [0, 8] }, TABLES = { airfield: [-0.1, -1.2], city: [6.6, 1.2], coliseum: [-7.5, 9.5] };
+/** Everybody goes to another map. `mine` is whether you picked it: then the others in your room come along. */
+function changeMap(key, mine = true) {
+  if (key === maps.current && !maps.busy) return;
+  maps.go(key, () => {
+    crowd.sweep();                                  // everybody sends his own away
+    rocks.clear();
+    blood.clear();
+    moveTable(...TABLES[key]);
+    carried.on = carried.flies = false;
+    pace.set(0, 0, 0); thrown.set(0, 0, 0);
+    const [x, z] = STARTS[key], aside = online.net.room ? (Math.random() - 0.5) * 5 : 0;
+    putYou(headAt.set(x + aside, 0, z), { x: x + aside, z: z - 1 });
+    player.position.y = 0;
+    for (const weapon of weapons.all) if (!weapon.hands.length) weapon.vanish(); // what lies around stays behind
+  });
+  if (mine) online.mapChosen();
+}
+/** Puts you somewhere else, looking at a place. */
+function putYou(place, look) {
+  player.updateMatrixWorld(true);
+  facing.setFromQuaternion(head.getWorldQuaternion(turn));
+  player.rotation.y += Math.atan2(place.x - look.x, place.z - look.z) - facing.y;
+  player.updateMatrixWorld(true);
+  head.getWorldPosition(headPosition);
+  player.position.x += place.x - headPosition.x;
+  player.position.z += place.z - headPosition.z;
+  player.updateMatrixWorld(true);
+  if (keepOffTable(head.getWorldPosition(headPosition), player.position, 0.4)) player.updateMatrixWorld(true);
+  pace.set(0, 0, 0);
+  me.jump();
+  for (const hand of hands) hand.path.restart();
+}
+const gateAt = new THREE.Vector3(0, 1.7, -1);
+/** In the coliseum the Minotaur waits behind the iron gate. */
+function enters(enemy) {
+  if (maps.current !== 'coliseum' || enemy.person.name !== 'Minotaur' || enemy.puppet || !maps.openGate(enemy)) return;
+  enemy.appear(gateAt, Math.PI, -maps.GATE.z - 1);
+  enemy.wait(maps.GATE.wait);
+  online.gate();
+}
+const wallHit = { at: new THREE.Vector3(), out: new THREE.Vector3() };
+const rocks = makeRocks({ stops: (from, to, wide) => (hitsWall(from, to, wide, wallHit.at, wallHit.out) ? wallHit : null), scene, sound, dust: sparks.dust, shake, edge: BASEPLATE_SIZE / 2, you: () => (health.knockedOut ? null : yourself), hit: (...how) => hitYou(...how) });
 const yourself = { at: headAt, zone: me.zone };
 const crowd = makeCrowd({
   scene,
@@ -291,7 +337,8 @@ const crowd = makeCrowd({
   },
   targets: () => online.targets(headAt, hitYou, yourGuards, carryYou, pace),
   most: (n) => online.room(n),
-  came: (enemy) => online.came(enemy),
+  came: (enemy) => { online.came(enemy); enters(enemy); },
+  killed: () => maps.cheer(1),
   sinks: (enemy) => online.sinks(enemy),
   goes: (enemy) => online.goes(enemy),
 });
@@ -328,6 +375,8 @@ function fly(seconds) {
     const step = carried.speed[axis] * seconds;
     if (Math.abs(headPosition[axis] + step) < limit) player.position[axis] += step; else carried.speed[axis] = 0;
   }
+  player.updateMatrixWorld(true);
+  if (keepOut(head.getWorldPosition(headPosition), player.position, 0.3, player.position.y)) { carried.speed.x *= 0.3; carried.speed.z *= 0.3; } // against a wall
   player.position.y += carried.speed.y * seconds;
   if (player.position.y > 0) return true;
   const fell = -carried.speed.y;                                  // and you hit the ground
@@ -362,6 +411,7 @@ function hitYou(damage, zone, from, throws = 0, axe = false) {
   if (zone.endsWith('L')) hitFrom.x -= hitFrom.length() * 1.3;
   if (zone.endsWith('R')) hitFrom.x += hitFrom.length() * 1.3;
   health.hit(damage, hitFrom);
+  maps.cheer(Math.min(damage / 60, 0.6), 'ooh');
   for (const grip of grips) buzz(grip, onHead ? 1 : 0.7, onHead ? 160 : 110);
 }
 
@@ -380,24 +430,12 @@ const online = makeOnline({
   noise: (...what) => sound.play(...what),
   say: (text) => { menu.say(text); if (!menu.open) hint.say(text); },
   carry: carryYou,
+  map: { get now() { return maps.wanted; }, go: (key) => changeMap(key, false), gate: () => maps.openGate(null) },
   changed: () => menu.change(ONLINE, online.items()),
   maimed: loseLimb,
   bang: (from, way) => guns.bang(from, way),
   /** Puts you somewhere else, looking at a place. */
-  moveTo(place, look) {
-    player.updateMatrixWorld(true);
-    facing.setFromQuaternion(head.getWorldQuaternion(turn));
-    player.rotation.y += Math.atan2(place.x - look.x, place.z - look.z) - facing.y;
-    player.updateMatrixWorld(true);
-    head.getWorldPosition(headPosition);
-    player.position.x += place.x - headPosition.x;
-    player.position.z += place.z - headPosition.z;
-    player.updateMatrixWorld(true);
-    if (keepOffTable(head.getWorldPosition(headPosition), player.position, 0.4)) player.updateMatrixWorld(true);
-    pace.set(0, 0, 0);
-    me.jump();
-    for (const hand of hands) hand.path.restart();
-  },
+  moveTo: putYou,
 });
 
 // --- Who you are
@@ -490,6 +528,7 @@ const menu = makeMenu({
     { title: 'Avatar', sheet: './textures/people.webp', across: 6, down: 3, sheetAcross: 5, cell: [160, 160], items: avatars.items() },
     { title: 'Codes', across: 10, down: 4, keyboard: true, hint: 'type a code', items: avatars.keys },
     { title: 'Online', across: 2, down: 4, items: online.items() },
+    { title: 'Maps', sheet: './textures/maps.webp', across: 3, down: 1, sheetAcross: 3, cell: [384, 640], items: MAPS },
   ],
   typed: () => avatars.typed,
   fingers: () => ['l', 'r'].map((s) => { // a hand that holds something can't tap
@@ -501,7 +540,7 @@ const menu = makeMenu({
   reach: () => (grips.some((grip) => grip.userData.isHand) ? 0.46 : 0.66), // with bare hands you want to touch it
   click: () => sound.play('click', null, 0.45, 1.5),
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
-  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked][page](item),
+  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked, pickMap][page](item),
 });
 avatars.stand.position.set(-0.43, -0.23, 0.04);
 avatars.stand.rotation.y = 0.35;
@@ -540,6 +579,13 @@ function pickWeapon({ key, name }) {
   return `${name}: in your ${hand.userData.side} hand`;
 }
 
+/** Another place to fight. */
+function pickMap({ key, name }) {
+  if (key === maps.current) return `You are in the ${name.toLowerCase()} already`;
+  changeMap(key);
+  return `${name}: here we go`;
+}
+
 /** Somebody who doesn't fight, or an animal. */
 function pickFriend({ key, name }) {
   if (key === 'sweep') { const n = crowd.sweep(); return n ? 'Everybody is gone' : 'Nobody is here'; }
@@ -557,7 +603,7 @@ function pickEnemy({ person, name }) {
 function attack(tryOn) {
   for (const target of [...crowd.players, ...crowd.people, ...crowd.bodies]) {
     const power = tryOn(target);
-    if (power > 0) return power;
+    if (power > 0) { maps.cheer(0.12 + 0.4 * power); return power; }
   }
   return 0;
 }
@@ -873,6 +919,7 @@ renderer.setAnimationLoop((time) => {
   if (reloads()) for (const grip of grips) { const gun = guns.inHand(grip); if (gun) guns.reload(gun); }
   blood.update(seconds);
   rocks.update(seconds);
+  maps.update(seconds, headAt);
   sparks.update(seconds, headAt);
   sound.update();
   renderer.render(scene, head);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { TABLE, crossing } from './weapons.js?v=20';
+import { TABLE, crossing } from './weapons.js?v=21';
 
 // How the Minotaur fights: a boss of three metres with an axe in each hand. The rest of him (bleeding, wounds, falling, dying) works
 // like everybody else, in enemy.js. Everything is in metres and seconds.
@@ -261,7 +261,7 @@ export function makeBrain(him) {
       if (!greeted) { greeted = true; start('Roar'); return 0; }
       if (next && distance < ATTACKS[next].far + 0.3) { const now = next; next = null; start(now); return 0; }
       next = null;
-      if (distance > 4.2 && breather < 0 && Math.abs(aside) < 0.35 && Math.random() < seconds * (distance > 7 ? 1.4 : 0.5)) { start('Run'); return CHARGES; }
+      if (him.free !== false && distance > 4.2 && breather < 0 && Math.abs(aside) < 0.35 && Math.random() < seconds * (distance > 7 ? 1.4 : 0.5)) { start('Run'); return CHARGES; }
       if (breather < 0 && Math.abs(aside) < 1.2) {
         const name = choose(distance, aside);
         if (name) {
