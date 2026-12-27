@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=24';
-import { patch } from './looks.js?v=24';
-import { BIGFOOT } from './people.js?v=24';
+import { JOINTS } from './body.js?v=25';
+import { patch } from './looks.js?v=25';
+import { BIGFOOT } from './people.js?v=25';
 
 // You are Bigfoot. The world around you gets about half as big, because everything you do gets twice as big: how high your eyes are, how
 // far your arms reach and how far you step. His body follows your head and your hands, just like the others see it. Everything is in metres.
@@ -27,6 +27,11 @@ function behead(part) {
 }
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion();
+/** The palm of a hand ('l' or 'r') of a Bigfoot: you, or another player. */
+export function palmOf(body, s, target) {
+  const bones = body?.flesh?.bones;
+  return bones ? target.setFromMatrixPosition(bones[`hand_${s}`].matrixWorld).lerp(v2.setFromMatrixPosition(bones[`middle_02_${s}`].matrixWorld), PALM) : null;
+}
 const joints = new Float32Array(JOINTS.length * 3);
 
 /** `fetch(person, size, player, ready)` loads him, `changes(on)` is called when you become him and when you are yourself again. */
@@ -84,11 +89,7 @@ export function makeGiant({ player, head, me, fetch, changes }) {
     /** You want to be him, or not any more. It happens as soon as you play. */
     want(yes) { wanted = yes; },
     /** The palm of one of his hands. */
-    palm(side, target) {
-      const s = side === 'left' ? 'l' : 'r', bones = body?.flesh.bones;
-      if (!bones) return null;
-      return target.setFromMatrixPosition(bones[`hand_${s}`].matrixWorld).lerp(v2.setFromMatrixPosition(bones[`middle_02_${s}`].matrixWorld), PALM);
-    },
+    palm: (side, target) => palmOf(body, side === 'left' ? 'l' : 'r', target),
     /** Call this before you walk. */
     grow(seconds, playing) {
       const now = wanted && playing && me.ready;

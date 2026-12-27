@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=24';
-import { Body } from './body.js?v=24';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=24';
-import { Chest } from './chest.js?v=24';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=24';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=24';
-import { skinTone } from './avatar.js?v=24';
-import { makeGloves } from './guns.js?v=24';
-import { Gashes, shareWounds } from './gashes.js?v=24';
-import { makePersonLookReal } from './looks.js?v=24';
-import { Piece } from './piece.js?v=24';
-import { flightHits, frame, reachTo } from './reach.js?v=24';
-import { Rope, makeTube } from './rope.js?v=24';
-import { Soak } from './soak.js?v=24';
-import { makeLimbs } from './limbs.js?v=24';
-import { Shape } from './shape.js?v=24';
-import { ATTACKS, makeBrain } from './minotaur.js?v=24';
-import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=24';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=24';
+import { makeWounds } from './blood.js?v=25';
+import { Body } from './body.js?v=25';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=25';
+import { Chest } from './chest.js?v=25';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=25';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=25';
+import { skinTone } from './avatar.js?v=25';
+import { makeGloves } from './guns.js?v=25';
+import { Gashes, shareWounds } from './gashes.js?v=25';
+import { makePersonLookReal } from './looks.js?v=25';
+import { Piece } from './piece.js?v=25';
+import { flightHits, frame, reachTo } from './reach.js?v=25';
+import { Rope, makeTube } from './rope.js?v=25';
+import { Soak } from './soak.js?v=25';
+import { makeLimbs } from './limbs.js?v=25';
+import { Shape } from './shape.js?v=25';
+import { ATTACKS, makeBrain } from './minotaur.js?v=25';
+import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=25';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=25';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -40,6 +40,7 @@ const DROPS_AT = 0.60;          // and when he falls over
 const FAINTS_AT = 0.13;         // when he has lost so much blood that only this part of his health is left, he can't stand any more
 const SLOWEST_STAB = 0.05;      // how fast you have to push a point into him: any push goes in,
 const SLOWEST_PRESS = 1.2;      // and something blunt
+const YANKS = 3.8;               // metres a second: this fast, Bigfoot's hand yanks an arm off
 const SAWS_EVERY = 0.09;        // seconds between two bites of a chainsaw
 const EASY_WHEN_DEAD = 0.65;    // a body on the floor is easier to cut up
 const BENDS = { arm: [32, 158], leg: [26, 160], spine: [52, 66], neck: [58, 72] }; // how far a joint goes the wrong way before it breaks, and the right way (degrees)
@@ -1516,10 +1517,9 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
 
   // ---------------------------------------------------------------- grabbing and ripping
 
-  /** The spot on him that is nearest to a hand, or null if nothing is in reach. */
-  function near(at, reach) {
+  /** The part of him that a hand gets there, or null. `limbs_` is how much rather you want an arm or a leg than his body. */
+  function partAt(at, reach, limbs_ = 1) {
     let best = null;
-    if (player || (brain && state !== 'dead')) return null; // you can't grab another player, and the Minotaur is much too strong
     const look = (first, thick_, weight, second) => {
       a.subVectors(d, c);
       const t = THREE.MathUtils.clamp(b.subVectors(at, c).dot(a) / Math.max(a.lengthSq(), 1e-6), 0, 1);
@@ -1528,12 +1528,19 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       if (isFinger && far > 0.032) return false;       // you only get a finger when you really go for it
       if (far - thick_ * 2.2 > reach) return false;
       const thick = Math.max(skinAt(first, second, thick_, at), thick_ * 0.8), gap = far - thick;
-      const aim = isFinger ? far * 11 + 0.3 : far / thick * (kindOf(first) === 'hand' ? 1.3 : 1) * (first === 'neck_01' ? 0.62 : 1); // how close to the middle of this part your hand is. His throat is easy to get
+      const aim = isFinger ? far * 11 + 0.3 : far / thick * (kindOf(first) === 'hand' ? 1.3 : 1) * (first === 'neck_01' ? 0.62 : 1) * (/^(spine|pelvis|clavicle)/.test(first) || (limbs_ < 2.3 && first.startsWith('thigh')) ? limbs_ : 1); // how close to the middle of this part your hand is. His throat is easy to get
       if (gap < reach && (!best || aim < best.aim)) best = { bone: first, gap, aim, at: b.clone() };
       return false;
     };
     eachPart(look);
     eachPart(look, FINGER_PARTS);
+    return best;
+  }
+
+  /** The spot on him that is nearest to a hand, or null if nothing is in reach. */
+  function near(at, reach, limbs_ = 1) {
+    if (player || (brain && state !== 'dead')) return null; // you can't grab another player, and the Minotaur is much too strong
+    let best = partAt(at, reach, limbs_);
     for (const piece of pieces) {
       const spot = piece.near(at, reach);
       if (spot && (!best || spot.gap < best.gap)) best = spot;
@@ -1649,9 +1656,10 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     a.lerpVectors(up.link.a.home, up.link.b.home, up.link.t);
     b.lerpVectors(down.link.a.home, down.link.b.home, down.link.t);
     const more = up.at.distanceTo(down.at) - a.distanceTo(b);                        // how much further apart your hands are than these places on him
-    const pulling = THREE.MathUtils.clamp((more - 0.05) / 0.22, 0, 1);
+    const might = Math.min(mightOf(up), mightOf(down), 3);
+    const pulling = THREE.MathUtils.clamp((more - (might > 1 ? 0.25 : 0.05)) / 0.22, 0, 1);
     up.pulling = down.pulling = Math.max(up.pulling, pulling);
-    wear.waist = Math.max(last + pulling * seconds / (PARTS.waist.pull * person.girth * (state === 'dead' ? 0.7 : 1)), 0);
+    wear.waist = Math.max(last + pulling * might * seconds / (PARTS.waist.pull * person.girth * (state === 'dead' ? 0.7 : 1)), 0);
     up.torn = down.torn = Math.min(wear.waist, 1);
     if (puppet || !pulling) return;
     pain = 1;
@@ -1661,11 +1669,16 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     halve('spine_01', c.clone().lerp(place('spine_02', d), 0.4), a.subVectors(up.at, down.at).normalize().clone(), a.clone().multiplyScalar(1.4), true);
   }
 
+  /** How many times stronger than you the hand is that holds him there. */
+  const mightOf = (hold) => hold.hand?.userData?.strong ?? 1;
+  let hung = 0;                // how long he hangs in the air already
+
   function pull(seconds) {
     pullApart(seconds);
+    hung = lifting > 0.7 ? hung + seconds : 0;
     const yours = holds.filter((hold) => !hold.blade).length;
     for (const hold of [...holds]) {
-      if (hold.blade) continue;
+      if (hold.blade || !holds.includes(hold)) continue; // your other hand just tore it off
       const bone = ripsAt(hold.bone);
       if (!bone || !hold.link) { if (!/spine|pelvis|clavicle/.test(hold.bone)) hold.pulling = 0; continue; }
       hold.pulling = 0;
@@ -1676,8 +1689,12 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       const alone = yours < 2;
       hold.pulling = THREE.MathUtils.clamp((Math.max(apart, dragged * (alone ? 1 : 1.6)) - (alone ? 0.14 : 0.06) - (hold.bone === 'neck_01' && !holds.some((one) => !one.blade && /spine|pelvis|clavicle|arm|head/.test(one.bone)) ? 0.22 : 0)) / 0.3, 0, alone ? 0.7 : 1);
       const { pull: need } = PARTS[kindOf(bone)];
-      const last = wear[bone] ?? 0;
-      wear[bone] = Math.max(last + (hold.pulling * seconds) / (need * person.girth) - (hold.pulling ? 0 : seconds * 0.01), 0);
+      const last = wear[bone] ?? 0, might = mightOf(hold);
+      if (might > 1) { // Bigfoot: with two hands it comes off at once, and one hard yank is enough while he isn't up in the air
+        const yank = hung < 0.4 ? THREE.MathUtils.clamp(((hold.hand.userData.jerk ?? 0) - YANKS) / 1.2, 0, 1) : 0;
+        hold.pulling = Math.max(alone ? 0 : (hold.pulling - 0.2) / 0.8, yank);
+        wear[bone] = Math.max(last + (hold.pulling + 2 * yank) * might * seconds / (need * person.girth) - (hold.pulling ? 0 : seconds * 0.3), 0);
+      } else wear[bone] = Math.max(last + (hold.pulling * seconds) / (need * person.girth) - (hold.pulling ? 0 : seconds * 0.01), 0);
       hold.torn = Math.min(wear[bone], 1);
       if (puppet) continue;                            // his own headset does the rest
       if (hold.pulling > 0.2) pain = 1;
@@ -3754,7 +3771,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       if (blade) { hold.blade = true; hold.link.power = 0.8; }
       return hold;
     },
-    object: body, wounds, person, pieces, holds, soak, blades, catches, appear, update, hitWith, punchWith, draw, breakBone, halve, gashes, broken, caps, slit: (...all) => slit(...all), bleedOut, keepOut, near, sever, wear, gone, ends,
+    object: body, wounds, person, pieces, holds, soak, blades, catches, appear, update, hitWith, punchWith, draw, breakBone, partAt, halve, gashes, broken, caps, slit: (...all) => slit(...all), bleedOut, keepOut, near, sever, wear, gone, ends,
     wait(seconds) { if (isUp()) { enter('waiting'); clock = -seconds; } },
     hide(yes) { body.visible = shadow.visible = !yes; },
     /** Makes the things that are only needed when he gets hurt, so the first hit doesn't stutter. */

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { patch } from './looks.js?v=24';
+import { patch } from './looks.js?v=25';
 
 // Losing an arm or a leg without dying, and growing it back: first the bones, then the muscles, then the skin and the clothes.
 // Nothing is cut in the shapes. Every point knows how far along a limb it is, and the shader only shows it up to a certain place.
@@ -189,8 +189,9 @@ function makeSkeleton(rest, skeleton) {
  * The limbs of one body. `meshes()` gives its parts that you can see: { mesh, muscle } where `muscle` says for which limbs its
  * shape is also used for the muscles ('arm', 'leg' or 'both'). `bleeds(at, way, much)` is called when something bleeds.
  */
-/** `by(place)` tells whose fist tears off what comes off there: { bone, palm(target) }, or null. */
-export const torn = { by: null };
+/** `by(place)` tells whose fist tears off what comes off there: { bone, palm(target), closed() }, or null. Without `closed` he drops it after a moment.
+ * `who` is the player who is Bigfoot and does it, and `hand` with which hand ('l' or 'r'), as long as it comes off. */
+export const torn = { by: null, who: null, hand: 'r' };
 
 export function makeLimbs({ scene, skeleton, tone = [0.55, 0.32, 0.23], floorAt = () => 0, bleeds = () => {}, noise = () => {} }) {
   const rest = Object.fromEntries(skeleton.bones.map((bone, i) => [bone.name, skeleton.boneInverses[i].clone().invert()]));
@@ -361,7 +362,7 @@ export function makeLimbs({ scene, skeleton, tone = [0.55, 0.32, 0.23], floorAt 
     const from = endOf(limb, new THREE.Vector3(), null, cut), long = new THREE.Vector3().subVectors(endOf(limb, new THREE.Vector3(), null, 0.98), from).normalize();
     pieces.push({ group, own, looks, long, half: from.distanceTo(middle), thick: kind === 'arm' ? 0.038 : 0.06, speed: fly.clone(), spin: new THREE.Vector3(random(-5, 5), random(-5, 5), random(-5, 5)), age: 0, rests: false });
     const fist = torn.by?.(from);
-    if (fist) pieces.at(-1).fist = { ...fist, turn: turn.setFromRotationMatrix(m1.extractRotation(fist.bone.matrixWorld)).invert().clone(), until: 0.95 };
+    if (fist) pieces.at(-1).fist = { ...fist, turn: turn.setFromRotationMatrix(m1.extractRotation(fist.bone.matrixWorld)).invert().clone(), until: fist.closed ? Infinity : 0.95 };
     if (pieces.length > 4) drop(pieces.shift());
   }
   const endOfPiece = (piece, target) => target.copy(piece.long).applyQuaternion(piece.group.quaternion).multiplyScalar(-piece.half).add(piece.group.position);
@@ -373,16 +374,16 @@ export function makeLimbs({ scene, skeleton, tone = [0.55, 0.32, 0.23], floorAt 
       const { group, speed, spin } = piece;
       piece.age += seconds;
       if (piece.fist) { // Bigfoot tore it off, and it is in his fist
-        const { palm, bone, turn: way_, until } = piece.fist;
+        const { palm, bone, turn: way_, until, closed } = piece.fist;
         low.copy(group.position);
         palm(at);
         group.position.lerp(at, 1 - Math.exp(-seconds * 18));
         group.quaternion.slerp(turn.setFromRotationMatrix(m1.extractRotation(bone.matrixWorld)).multiply(way_), 1 - Math.exp(-seconds * 14));
-        speed.lerp(way.subVectors(group.position, low).divideScalar(seconds).clampLength(0, 5), 0.4);
+        speed.lerp(way.subVectors(group.position, low).divideScalar(seconds).clampLength(0, closed ? 13 : 5), 0.4);
         spin.set(0, 0, 0);
         group.updateMatrixWorld(true);
-        if (piece.age > until) { piece.fist = null; spin.set(random(-2, 2), random(-2, 2), random(-2, 2)); }
-        if (Math.random() < seconds * 16) bleeds(endOfPiece(piece, at), way.set(0, -1, 0), 0.10);
+        if (piece.age > until || closed?.() === false) { piece.fist = null; spin.set(random(-2, 2), random(-2, 2), random(-2, 2)).multiplyScalar(1 + speed.length() * 0.4); piece.age = 1; }
+        if (Math.random() < seconds * (piece.age < 4 ? 16 : 3)) bleeds(endOfPiece(piece, at), way.set(0, -1, 0), 0.10);
         continue;
       }
       if (piece.age > LIES_FOR) { group.position.y -= seconds * 0.05; if (piece.age > LIES_FOR + 4) { pieces.splice(pieces.indexOf(piece), 1); drop(piece); } continue; }

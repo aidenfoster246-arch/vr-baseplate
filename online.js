@@ -1,10 +1,12 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=24';
-import { makeNet } from './net.js?v=24';
-import { cleanName, numberName } from './names.js?v=24';
-import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=24';
-import { KINDS } from './weapons.js?v=24';
-import { WEARS } from './avatar.js?v=24';
+import { JOINTS } from './body.js?v=25';
+import { makeNet } from './net.js?v=25';
+import { isOwner } from './owner.js?v=25';
+import { cleanName, numberName } from './names.js?v=25';
+import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=25';
+import { KINDS } from './weapons.js?v=25';
+import { torn } from './limbs.js?v=25';
+import { WEARS } from './avatar.js?v=25';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -88,7 +90,7 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message in your menu, `changed` is called when
  * the page of the menu has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null, myName = () => '' }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null, myName = () => '', proof = () => null }) {
   let mapTurn = 0;             // how often somebody chose another map in this room: the last choice counts
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
@@ -102,7 +104,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion();
 
   const net = makeNet({
-    hello: () => ({ name: myName(), look, wear, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
+    hello: () => ({ name: myName(), look, proof: look === GIANT ? proof(net.me) : undefined, wear, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
     joined, left, message, voice,
     info: gotInfo,
     move: gotMove,
@@ -214,7 +216,15 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     if (!other) return;
     const before = `${nameOf(other)} ${other.talks}`;
     other.name = cleanName(info.name);
-    if (LOOKS[info.look]) other.look = info.look;
+    if (info.look === GIANT && !other.owner) { // only the owner of the game can be Bigfoot. Is it really him?
+      other.waits = info;
+      if (info.proof && other.proof !== info.proof) {
+        other.proof = info.proof;
+        other.owner = null;
+        isOwner(id, info.proof).then((yes) => { if (others.get(id) !== other) return; other.owner = yes; gotInfo(id, other.waits); });
+      }
+      if (info.proof && other.owner === null) return;
+    } else if (LOOKS[info.look]) other.look = info.look;
     other.wear = WEARS.some((one) => one.key === info.wear) ? info.wear : 'none';
     if (Array.isArray(info.limbs)) other.lost = info.limbs.slice(0, 8);
     other.talks = !!info.mic;
@@ -248,6 +258,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       avatar.becomePuppet();
       avatar.hide(true);
       thing.enemy = other.avatar = avatar;
+      avatar.playedBy = other.id;
       crowd.players.push(avatar);
       if (other.lost) avatar.limbs?.read(other.lost);
       for (const item of thing.queue.splice(0)) run(thing, item);
@@ -395,7 +406,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   }
 
   /** The hand of another player, for what he holds: it turns along with his hand. */
-  const handOf = (other, side) => ({ userData: other, getWorldQuaternion: (target) => target.copy(other.avatar?.seen.hands[side].turn ?? target.identity()) });
+  const handOf = (other, side) => ({ userData: { get strong() { return other.look === GIANT ? 6 : 1; }, jerk: 0, calm: 0.08 }, getWorldQuaternion: (target) => target.copy(other.avatar?.seen.hands[side].turn ?? target.identity()) });
 
   function gotHold(from, { h, e, b, g, k, s, at }) {
     const other = others.get(from);
@@ -431,10 +442,10 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       spot(at, side.hand);
       way(at + 3, side.turn);
       const { grip } = side, squeeze = grip?.userData.gamepad?.buttons?.[1]?.value ?? 0;
-      p[at + 7] = part(grip?.userData.weapon ? 0.82 : grip?.userData.holding ? 0.7 : 0.12 + 0.88 * squeeze);
+      p[at + 7] = part(grip?.userData.weapon ? 0.82 : grip?.userData.holding || grip?.userData.prey ? 0.7 : 0.12 + 0.88 * squeeze);
       // every finger, so the others see your real hand when you play without controllers
-      const trigger = grip?.userData.gamepad?.buttons?.[0]?.value ?? 0, own = grip?.userData.isHand && !grip.userData.weapon && !grip.userData.holding && !me.gloved ? grip.userData.fingers : null;
-      for (let k = 0; k < 5; k++) p[at + 8 + k] = part(own ? own[k] : grip?.userData.weapon || grip?.userData.holding || me.gloved ? p[at + 7] / 32000 : 0.12 + 0.88 * (k === 1 ? Math.max(squeeze, trigger) : squeeze));
+      const trigger = grip?.userData.gamepad?.buttons?.[0]?.value ?? 0, own = grip?.userData.isHand && !grip.userData.weapon && !grip.userData.holding && !grip.userData.prey && !me.gloved ? grip.userData.fingers : null;
+      for (let k = 0; k < 5; k++) p[at + 8 + k] = part(own ? own[k] : grip?.userData.weapon || grip?.userData.holding || grip?.userData.prey || me.gloved ? p[at + 7] / 32000 : 0.12 + 0.88 * (k === 1 ? Math.max(squeeze, trigger) : squeeze));
     });
     const weapon = weapons.current;
     p[WEAPON] = weapon && !weapon.leaving ? KIND_LIST.indexOf(weapon.kind) : me.gloved ? KIND_LIST.indexOf('gloves') : -1;
@@ -568,7 +579,11 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     for (const [i, hold] of other.holds) {
       if (!hold?.link) { other.holds.delete(i); continue; }
       const at = SPOTS + i * 4;
-      if (sample.one[at] && sample.next[at]) hold.at.copy(readPlace(at + 1, 4, v1));
+      if (!sample.one[at] || !sample.next[at]) continue;
+      readPlace(at + 1, 4, v1);
+      const feels = hold.hand?.userData; // how fast his hand goes: Bigfoot can yank something off
+      if (feels && (feels.calm -= seconds) < 0) feels.jerk = THREE.MathUtils.lerp(feels.jerk ?? 0, Math.min(v1.distanceTo(hold.at) / Math.max(seconds, 0.004), 12), Math.min(seconds * 14, 1));
+      hold.at.copy(v1);
     }
     // his name, and his voice comes from his mouth
     other.label.sprite.visible = other.alive && !!avatar;
@@ -612,7 +627,15 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     else if (what.t === 'hold') gotHold(id, what);
     else if (what.t === 'drop') { others.get(id)?.holds.get(what.h)?.letGo(); others.get(id)?.holds.delete(what.h); }
     else if (what.t === 'died') gotDied(id, what);
-    else if (what.t === 'limbs' && Array.isArray(what.l) && what.l.length === 8 && what.l.every(isNumber)) { const other = others.get(id); if (other) { other.lost = what.l; other.avatar?.limbs?.read(what.l); } }
+    else if (what.t === 'limbs' && Array.isArray(what.l) && what.l.length === 8 && what.l.every(isNumber)) {
+      const other = others.get(id);
+      if (!other) return;
+      other.lost = what.l;
+      torn.who = typeof what.by === 'string' && (what.by === net.me || others.get(what.by)?.look === GIANT) ? what.by : null; // who tore it off
+      torn.hand = what.s === 'l' ? 'l' : 'r';
+      other.avatar?.limbs?.read(what.l);
+      torn.who = null;
+    }
     else if (what.t === 'bang') { try { const from = unpack(what.f), way = unpack(what.w); if (from?.isVector3 && way?.isVector3) bang(from, way.normalize()); } catch { /* it made no sense */ } }
     else if (what.t === 'punch' && alive && isNumber(what.d)) {
       lastHit = { by: null, at: clock };
@@ -627,7 +650,9 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     } else if (what.t === 'rip') { // and he tears your arm off
       let at = null;
       try { at = unpack(what.f); } catch { return; }
-      if (at?.isVector3 && alive && at.distanceTo(head.getWorldPosition(new THREE.Vector3())) < 9) rip?.(at);
+      if (!at?.isVector3 || !alive || at.distanceTo(head.getWorldPosition(new THREE.Vector3())) > 9) return;
+      if (what.l === undefined) rip?.(at);
+      else if (/^(arm|leg)_[lr]$/.test(what.l) && isNumber(what.c) && others.get(id)?.look === GIANT) { lastHit = { by: id, at: clock }; rip?.(at, what.l, THREE.MathUtils.clamp(what.c, 0.14, 0.86), id, what.s === 'l' ? 'l' : 'r'); } // the player himself is Bigfoot
     } else if (what.t === 'sink' || what.t === 'gone') {
       const thing = things.get(what.e);
       if (!thing || thing.owner !== id) return;
@@ -783,7 +808,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     gate() { if (net.room) net.send({ t: 'gate' }); },
     become(person, what) { look = person; wear = what; chosen = true; if (net.room) net.hello(); },
     /** You lost an arm or a leg, or it grows. */
-    limbs() { if (net.room && others.size) net.send({ t: 'limbs', l: me.limbs.write() }); },
+    limbs(by = null, s = 'r') { if (net.room && others.size) net.send({ t: 'limbs', l: me.limbs.write(), ...(by ? { by, s } : null) }); },
     /** You fired a gun. */
     fired(from, way) { if (net.room && others.size) net.send({ t: 'bang', f: pack(from), w: pack(way) }); },
     setMic(stream) { net.setMic(stream); changed(); },
@@ -802,6 +827,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
         };
         other.target.big ??= () => other.look === GIANT;
         other.target.rip ??= (at) => net.sendTo(other.id, { t: 'rip', f: pack(at) });
+        other.target.tear ??= (at, limb, cut, s) => net.sendTo(other.id, { t: 'rip', f: pack(at), l: limb, c: short(cut), s });
         other.target.arms ??= () => (other.lost ? [0, 1].filter((i) => !other.lost[i * 2]).length : 2);
         all.push(other.target);
       }
@@ -829,6 +855,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       clock += seconds;
       for (const weapon of [...leaving]) { weapon.update(seconds); if (weapon.finished) leaving.splice(leaving.indexOf(weapon), 1); }
       if (!net.room) return;
+      proof(net.me);
       if (health.knockedOut && !out && alive && others.size) die();
       out = health.knockedOut;
       for (const other of others.values()) showPlayer(other, seconds);

@@ -1,30 +1,31 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=24';
-import { Chest } from './chest.js?v=24';
-import { makeRocks } from './rocks.js?v=24';
-import { MAPS, makeMaps } from './maps.js?v=24';
-import { torn } from './limbs.js?v=24';
-import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=24';
-import { makeCrowd } from './crowd.js?v=24';
-import { makeHands } from './hands.js?v=24';
-import { makeHealth } from './health.js?v=24';
-import { dress, makeAvatars } from './avatar.js?v=24';
-import { makeGiant } from './giant.js?v=24';
-import { makeGuns } from './guns.js?v=24';
-import { makeHint } from './hint.js?v=24';
-import { makeMe } from './me.js?v=24';
-import { makeMenu } from './menu.js?v=24';
-import { cleanName, makeNames } from './names.js?v=24';
-import { makeOnline } from './online.js?v=24';
-import { EDGE_TURNED } from './enemy.js?v=24';
-import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=24';
+import { makeBlood } from './blood.js?v=25';
+import { Chest } from './chest.js?v=25';
+import { makeRocks } from './rocks.js?v=25';
+import { MAPS, makeMaps } from './maps.js?v=25';
+import { torn } from './limbs.js?v=25';
+import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=25';
+import { makeCrowd } from './crowd.js?v=25';
+import { makeHands } from './hands.js?v=25';
+import { makeHealth } from './health.js?v=25';
+import { dress, makeAvatars } from './avatar.js?v=25';
+import { makeGiant, palmOf } from './giant.js?v=25';
+import { makeGuns } from './guns.js?v=25';
+import { makeHint } from './hint.js?v=25';
+import { makeMe } from './me.js?v=25';
+import { makeMenu } from './menu.js?v=25';
+import { cleanName, makeNames } from './names.js?v=25';
+import { makeOwner } from './owner.js?v=25';
+import { makeOnline } from './online.js?v=25';
+import { EDGE_TURNED } from './enemy.js?v=25';
+import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=25';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=24';
-import { drawOnce, sendNext } from './smooth.js?v=24';
-import { makeSound } from './sound.js?v=24';
-import { makeSparks } from './sparks.js?v=24';
-import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=24';
-import { SUN, makeWorld } from './world.js?v=24';
+import { makeRealHands } from './realhands.js?v=25';
+import { drawOnce, sendNext } from './smooth.js?v=25';
+import { makeSound } from './sound.js?v=25';
+import { makeSparks } from './sparks.js?v=25';
+import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=25';
+import { SUN, makeWorld } from './world.js?v=25';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -123,44 +124,106 @@ function grab(grip, reach = BODY_REACH) {
 
 const BIG_REACH = 0.30;        // how close his palm has to be to somebody
 const preyAt = new THREE.Vector3(), preyWay = new THREE.Vector3();
-/** You are Bigfoot: you pick up whoever is near your palm, also another player. */
+// Where a limb of another player tears off when Bigfoot holds it there: from 0 (at his body) to 1
+const TEARS_AT = { upperarm: 0.17, lowerarm: 0.42, hand: 0.76, thigh: 0.17, calf: 0.47, foot: 0.84 };
+const YANKS = 3.8, YANKS_HARD = 1.2;   // this fast your hand yanks a limb off, in metres a second (you are big, so everything goes twice as fast)
+const LIFTED = 0.5, HANGS = 0.4;       // once he hangs in the air for a moment you swing him around, and don't yank any more
+const CALM = 0.08;                     // the first moment after you grab doesn't count: your hand was still coming
+const MIGHT = 6;                       // how many times stronger Bigfoot is than you
+
+/** You are Bigfoot: you pick up whoever is near your palm, also another player. With your other hand you get an arm or a leg of him. */
 function grabBig(grip) {
   giant.palm(grip.userData.side, palm) ?? grip.getWorldPosition(palm);
+  grip.userData.calm = CALM;
+  grip.userData.jerk = 0;
+  const twin = grips.find((one) => one !== grip)?.userData ?? {};
   let best = null;
   for (const other of online.others.values()) {
     if (!other.alive || !other.target?.carry || !other.avatar?.seen.fresh || other.target.big?.()) continue;
-    for (const name of ['chest', 'belly', 'head']) {
-      const at = other.target.zone(name, preyAt), far = at ? at.distanceTo(palm) : 9;
-      if (far < BIG_REACH + 0.32 && (!best || far < best.far)) best = { far, target: other.target, other };
-    }
+    const held = twin.prey?.other === other && !twin.prey.torn;
+    let far = 9;
+    for (const name of ['chest', 'belly', 'head']) far = Math.min(far, other.target.zone(name, preyAt)?.distanceTo(palm) ?? 9);
+    const part = other.avatar.partAt(palm, BIG_REACH, held ? 2.4 : 2.2), [, kind, s] = part?.bone.match(/^(upperarm|lowerarm|hand|thigh|calf|foot)_([lr])$/) ?? [];
+    const limb = kind && `${/arm|hand/.test(kind) ? 'arm' : 'leg'}_${s}`, whole = limb && other.avatar.limbs?.has(limb);
+    if (whole) far = Math.min(far, part.at.distanceTo(palm));
+    if (far < BIG_REACH + 0.32 && (!best || held || far < best.far)) best = { far, target: other.target, other, limb: whole ? limb : null, cut: TEARS_AT[kind] ?? 0.17 };
+    if (held && best?.other === other) break;
   }
   if (best) {
-    grip.userData.prey = { ...best, was: palm.clone(), speed: new THREE.Vector3() };
+    const chest = best.limb && best.target.zone('chest', preyAt);
+    const prey = grip.userData.prey = { ...best, was: palm.clone(), from: palm.clone(), speed: new THREE.Vector3(), way: chest ? chest.clone().sub(palm).clampLength(0, 1.1) : null, since: performance.now(), wear: 0, hung: 0, apart: null, torn: false, taken: false };
+    if (twin.prey?.other === prey.other) prey.apart = twin.prey.apart = twin.prey.was.distanceTo(palm);
     buzz(grip, 1, 120);
-    sound.play('growl', palm, 1, 0.85);
+    if (!prey.apart) sound.play('growl', palm, 1, 0.85);
     return;
   }
-  const body = crowd.near(palm, BIG_REACH) ?? crowd.near(grip.getWorldPosition(palm), BIG_REACH);
+  const mine = twin.holding && [...crowd.people, ...crowd.bodies].find((one) => one.holds?.includes(twin.holding)); // whom your other hand holds
+  const body = crowd.near(palm, BIG_REACH, mine, 2.2) ?? crowd.near(grip.getWorldPosition(palm), BIG_REACH, mine, 2.2);
   if (!body) return;
-  grip.userData.strong = 6;
+  grip.userData.strong = MIGHT;
   grip.userData.holding = body.take(grip);
   grip.userData.holdAt = grip.worldToLocal(palm.add(grip.userData.holding.offset));
   buzz(grip, 0.8, 90);
 }
+/** How fast your big hand goes, without your walking and turning. */
+function feelJerk(grip, seconds) {
+  const { userData } = grip;
+  if (!giant.palm(userData.side, preyAt)) return;
+  player.worldToLocal(preyAt).multiplyScalar(player.scale.x);
+  if ((userData.calm = (userData.calm ?? 0) - seconds) > 0) userData.jerk = 0;
+  else if (userData.palmWas) userData.jerk = THREE.MathUtils.lerp(userData.jerk ?? 0, Math.min(preyAt.distanceTo(userData.palmWas) / Math.max(seconds, 0.004), 12), Math.min(seconds * 22, 1));
+  (userData.palmWas ??= new THREE.Vector3()).copy(preyAt);
+}
+/** The other hand, when that holds the same player. */
+const twinOf = (grip, prey) => grips.find((one) => one !== grip && one.userData.prey?.other === prey.other && !one.userData.prey.torn) ?? null;
 /** Whom you hold goes where your hand goes. */
 function carryPrey(grip, seconds) {
   const { prey } = grip.userData;
   if (!prey) return;
-  if (!giant.on || !prey.other.alive || !online.others.has(prey.other.id)) { grip.userData.prey = null; return; }
+  if (!giant.on) { grip.userData.prey = null; return; }
   if (!giant.palm(grip.userData.side, preyAt)) return;
   prey.speed.lerp(preyWay.subVectors(preyAt, prey.was).divideScalar(seconds).clampLength(0, 16), Math.min(seconds * 12, 1));
   prey.was.copy(preyAt);
+  if (prey.torn) return;                 // only his arm or his leg is left in your hand
+  if (!prey.other.alive || !online.others.has(prey.other.id)) { grip.userData.prey = null; return; }
+  const twin = twinOf(grip, prey);
+  if (prey.limb && tearOff(grip, prey, twin, seconds)) return;
+  if (twin && twin.userData.prey.since < prey.since) return; // the hand that had him first carries him
+  if (prey.way) preyAt.add(prey.way);
   prey.target.carry(preyAt, null);
+}
+/** You hold him by an arm or a leg: pull it away from your other hand, or yank at it, and it comes off. Returns whether it did. */
+function tearOff(grip, prey, twin, seconds) {
+  prey.hung = prey.was.y - prey.from.y > LIFTED ? prey.hung + seconds : 0;
+  const pulling = twin && prey.apart !== null ? THREE.MathUtils.clamp((prey.was.distanceTo(twin.userData.prey.was) - prey.apart - 0.25) / 0.45, 0, 1) : 0;
+  const yank = prey.hung < HANGS ? THREE.MathUtils.clamp(((grip.userData.jerk ?? 0) - YANKS) / YANKS_HARD, 0, 1) : 0;
+  prey.wear = Math.max(prey.wear + (pulling + 3 * yank) * MIGHT * seconds / 2 - (pulling || yank ? 0 : seconds * 0.3), 0);
+  if (pulling || yank) for (const one of [grip, twin]) buzz(one, 0.3 + 0.7 * Math.min(prey.wear, 1), 40);
+  if (prey.wear < 1) return false;
+  prey.torn = true;
+  prey.since = performance.now();
+  if (!prey.other.avatar?.limbs?.has(prey.limb)) return true; // it was gone already
+  prey.target.tear(prey.was, prey.limb, prey.cut, grip.userData.side === 'left' ? 'l' : 'r');
+  if (!twin) prey.target.carry(null, preyWay.copy(prey.speed).multiplyScalar(0.25).clampLength(0, 4)); // the rest of him falls down
+  sound.play('rip', prey.was, 1.3, 0.85);
+  sound.play('growl', headAt, 0.8, 0.9);
+  for (const one of [grip, twin]) buzz(one, 1, 300);
+  maps.cheer(0.9, 'ooh');
+  return true;
 }
 function letGoPrey(grip) {
   const { prey } = grip.userData;
   if (!prey) return;
   grip.userData.prey = null;
+  if (prey.torn) return void (prey.speed.length() > 3 && sound.play('swish', prey.was, 1, 0.8)); // you throw his arm away
+  const twin = twinOf(grip, prey)?.userData.prey;
+  if (twin) { // your other hand still has him
+    const chest = twin.limb && twin.target.zone('chest', preyAt);
+    twin.way = chest ? chest.clone().sub(twin.was).clampLength(0, 1.1) : null;
+    twin.from.copy(twin.was);
+    twin.apart = null;
+    return;
+  }
   prey.target.carry(null, prey.speed.multiplyScalar(1.15).clampLength(0, 12));
   if (prey.speed.length() > 3) sound.play('swish', prey.was, 1.2, 0.6);
 }
@@ -248,6 +311,7 @@ function stayOn(grip, hold) {
 
 /** What you hold of an enemy follows your hand. The harder you pull and the looser it gets, the more you feel it. */
 function holdOn(time, seconds) {
+  if (giant.on) for (const grip of grips) feelJerk(grip, seconds);
   for (const grip of grips) {
     carryPrey(grip, seconds);
     if (grip.userData.lostAt && performance.now() - grip.userData.lostAt > LOST_HAND * 1000) { grip.userData.lostAt = 0; letGo(grip, true); }
@@ -552,6 +616,9 @@ const health = makeHealth(head, () => {
   if (!online.wokeUp()) crowd.stepBack(head); // when you play together, you wake up somewhere else
 });
 
+// --- The owner of the game: only this player can be Bigfoot
+const owner = makeOwner({ changed: () => { avatars.owned(); menu.change(AVATAR, avatars.items()); online.renamed(); }, signed: () => online.renamed() });
+
 // --- Your own name
 const names = makeNames({ changed: () => { online.renamed(); if (nameField.value !== names.name && document.activeElement !== nameField) nameField.value = names.name; } });
 const nameField = document.getElementById('name');
@@ -562,7 +629,7 @@ nameField.addEventListener('keydown', (event) => { if (event.key === 'Enter') na
 
 // --- Playing together
 const online = makeOnline({
-  myName: () => names.name,
+  myName: () => names.name, proof: (id) => owner.proof(id),
   scene, head, player, me, grips, weapons, crowd, health,
   struck: hitYou,
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
@@ -579,7 +646,7 @@ const online = makeOnline({
 
 // --- Who you are
 const avatars = makeAvatars({
-  renderer, head, scene,
+  renderer, head, scene, owner,
   say: (text) => menu.say(text),
   async changed(look, wear) {
     menu.change(AVATAR, avatars.items());
@@ -607,7 +674,7 @@ giant = makeGiant({
     online.limbs();
     sound.play('roar', headAt, 1.2, 0.85);
     for (const grip of grips) buzz(grip, 1, 500);
-    hint.say('You are Bigfoot! Grab somebody and throw him', 7);
+    hint.say('You are Bigfoot! Grab somebody, and rip him apart', 7);
   },
 });
 /** How far the fingers of a hand are closed. */
@@ -630,15 +697,20 @@ function loseLimb(limb, cut, from) {
   if (limb.startsWith('arm')) { const grip = gripOf(limb === 'arm_l' ? 'left' : 'right'); if (grip) { letGo(grip, true); grip.userData.lost = true; } }
   for (const grip of grips) buzz(grip, 1, 350);
   hint.say(`Hold a trigger to grow your ${limb.startsWith('arm') ? 'arm' : 'leg'} back`, 6);
-  online.limbs();
+  online.limbs(torn.who, torn.hand);
   return true;
 }
 const shoulder = new THREE.Vector3();
-/** Bigfoot tears your arm off, the one that is nearest to his fist. `from` is where that is. */
-function ripYou(from) {
+/** Bigfoot tears your arm off, the one that is nearest to his fist. `from` is where that is. A player who is Bigfoot (`who`) chooses which
+ * `one` himself, also a leg, and where it comes off. */
+function ripYou(from, one = null, cut = 0.17, who = null, hand = 'r') {
   const far = (limb) => me.limbs.endOf(limb, shoulder, null, 0.4).distanceTo(from);
-  const limb = ['arm_l', 'arm_r'].filter((one) => me.limbs?.has(one)).sort((a, b) => far(a) - far(b))[0];
-  if (!limb || !loseLimb(limb, 0.17, from)) return;
+  const limb = one ?? ['arm_l', 'arm_r'].filter((each) => me.limbs?.has(each)).sort((a, b) => far(a) - far(b))[0];
+  if (!limb || !me.limbs?.has(limb)) return;
+  Object.assign(torn, { who, hand });
+  const off = loseLimb(limb, cut, from);
+  torn.who = null;
+  if (!off) return;
   sound.play('rip', from, 1.3, 0.9);
   sound.play('crunch', from, 1);
   blood.spray(shoulder.copy(from).lerp(headAt, 0.5).clone(), new THREE.Vector3().subVectors(from, headAt).normalize(), new THREE.Vector3(0, 1, 0), 1, 'sever');
@@ -646,6 +718,16 @@ function ripYou(from) {
   maps.cheer(0.9, 'ooh');
 }
 torn.by = (at) => { // whoever is just doing that, close to it
+  if (torn.who && torn.who === online.net.me) { // you
+    const grip = grips.filter((one) => one.userData.prey?.torn && !one.userData.prey.taken).sort((a, b) => a.userData.prey.was.distanceTo(at) - b.userData.prey.was.distanceTo(at))[0], { prey, side } = grip?.userData ?? {};
+    if (!prey || !giant.body) return null;
+    prey.taken = true;
+    return { bone: giant.body.flesh.bones[side === 'left' ? 'hand_l' : 'hand_r'], palm: (target) => giant.palm(side, target) ?? target, closed: () => giant.on && !!giant.body && grip.userData.prey === prey };
+  }
+  if (torn.who) { // another player
+    const { avatar } = online.others.get(torn.who) ?? {}, s = torn.hand;
+    return avatar?.seen?.fresh && avatar.seen.hands[s].curl > 0.4 ? { bone: avatar.flesh.bones[`hand_${s}`], palm: (target) => palmOf(avatar, s, target), closed: () => online.others.get(avatar.playedBy)?.avatar === avatar && avatar.seen.hands[s].curl > 0.4 } : null;
+  }
   for (const one of crowd.people) {
     if (one.person.name !== 'Bigfoot' || one.action !== 'Rip' || !one.flesh) continue;
     const { hand_l: bone, middle_02_l: finger } = one.flesh.bones, palm = (target) => target.setFromMatrixPosition(bone.matrixWorld).lerp(shoulder.setFromMatrixPosition(finger.matrixWorld), 0.8);
@@ -734,6 +816,7 @@ avatars.stand.position.set(-0.43, -0.23, 0.04);
 avatars.stand.rotation.y = 0.35;
 menu.board.add(avatars.stand);
 avatars.start();
+owner.start();
 
 // Without controllers: your real hands. They do everything a controller does.
 const realHands = makeRealHands({
@@ -940,8 +1023,8 @@ function fight(seconds) {
       }
     }
     // holding something that bleeds makes your hand red
-    if (hand.grip.userData.holding && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
-    if (!hand.isFist || hand.cooling > 0) continue;
+    if ((hand.grip.userData.holding || hand.grip.userData.prey?.torn) && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
+    if (!hand.isFist || hand.cooling > 0 || hand.grip.userData.prey) continue; // whom he holds, Bigfoot doesn't punch
     const power = attack((target) => (giant.on ? target.bash(hand.path, 0.17, 60) : target.punchWith(hand.path, me.gloved)));
     if (power > 0) {
       hand.cooling = 0.24;

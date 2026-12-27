@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=24';
-import { makeAnimal } from './animals.js?v=24';
-import { makeEnemy } from './enemy.js?v=24';
-import { PEOPLE } from './people.js?v=24';
-import { dress } from './avatar.js?v=24';
-import { getReady, isSending, sendPictures } from './smooth.js?v=24';
+import { countModels } from './gashes.js?v=25';
+import { makeAnimal } from './animals.js?v=25';
+import { makeEnemy } from './enemy.js?v=25';
+import { PEOPLE } from './people.js?v=25';
+import { dress } from './avatar.js?v=25';
+import { getReady, isSending, sendPictures } from './smooth.js?v=25';
 
 // Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -168,11 +168,12 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
       for (const list of [people, bodies, players]) if (list.includes(enemy)) list.splice(list.indexOf(enemy), 1);
       enemy.remove();
     },
-    /** The spot on an enemy, a body or a loose body part that is nearest to a point, or null. */
-    near(at, reach) {
-      let best = null;
+    /** The spot on an enemy, a body or a loose body part that is nearest to a point, or null. `held` is whom you hold already, `limbs` how much rather you want an arm or a leg. */
+    near(at, reach, held = null, limbs = 1) {
+      let best = held?.near(at, reach, 2.4) ?? null; // he is in your other hand already: now you want an arm or a leg of him
+      if (best) return best;
       for (const one of [...people, ...bodies]) {
-        const spot = one.near(at, reach);
+        const spot = one.near(at, reach, limbs);
         if (spot && (!best || spot.gap < best.gap)) best = spot;
       }
       return best;
