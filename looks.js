@@ -115,13 +115,15 @@ float clothNoise(vec3 x) {
 }
 
 /** Sets up every part of a person. */
-export function makePersonLookReal(model, grime) {
+/** `furry` is for somebody with fur all over, like Bigfoot. */
+export function makePersonLookReal(model, grime, furry = false) {
   model.traverse((part) => {
     if (!part.isMesh) return;
     part.castShadow = part.receiveShadow = true;
     const look = part.material;
     part.morphTargetInfluences?.fill(0);
     if (look.name === 'Skin' || look.name === 'Arms') makeSkin(look, part);
+    if (furry && look.name === 'Skin') look.envMapIntensity = 0.45;
     if (/Clothes/.test(look.name)) makeCloth(look, grime, part);
     if (look.name === 'Clothes') { // clothes win from skin that is only just under them
       look.polygonOffset = true;
@@ -149,6 +151,15 @@ export function makePersonLookReal(model, grime) {
       look.envMapIntensity = 0.85;
       part.renderOrder = look.name === 'Hair' ? 2 : 1;
       if (look.name !== 'Hair') part.castShadow = false;
+      if (furry) { // hundreds of locks lie over each other, so they can't be see-through at the edges
+        look.transparent = false;
+        look.alphaTest = 0.52;
+        look.roughness = 0.85;
+        look.envMapIntensity = 0.55;
+        part.renderOrder = 0;
+        // both sides of a lock get the light of the fur they lie in
+        patch(look, 'fur', (shader) => { shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal *= faceDirection;'); });
+      }
     }
   });
 }

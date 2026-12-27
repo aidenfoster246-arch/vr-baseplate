@@ -1,22 +1,23 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=19';
-import { Body } from './body.js?v=19';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=19';
-import { Chest } from './chest.js?v=19';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=19';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=19';
-import { skinTone } from './avatar.js?v=19';
-import { makeGloves } from './guns.js?v=19';
-import { Gashes, shareWounds } from './gashes.js?v=19';
-import { makePersonLookReal } from './looks.js?v=19';
-import { Piece } from './piece.js?v=19';
-import { flightHits, frame, reachTo } from './reach.js?v=19';
-import { Rope, makeTube } from './rope.js?v=19';
-import { Soak } from './soak.js?v=19';
-import { makeLimbs } from './limbs.js?v=19';
-import { Shape } from './shape.js?v=19';
-import { ATTACKS, makeBrain } from './minotaur.js?v=19';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=19';
+import { makeWounds } from './blood.js?v=20';
+import { Body } from './body.js?v=20';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=20';
+import { Chest } from './chest.js?v=20';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=20';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=20';
+import { skinTone } from './avatar.js?v=20';
+import { makeGloves } from './guns.js?v=20';
+import { Gashes, shareWounds } from './gashes.js?v=20';
+import { makePersonLookReal } from './looks.js?v=20';
+import { Piece } from './piece.js?v=20';
+import { flightHits, frame, reachTo } from './reach.js?v=20';
+import { Rope, makeTube } from './rope.js?v=20';
+import { Soak } from './soak.js?v=20';
+import { makeLimbs } from './limbs.js?v=20';
+import { Shape } from './shape.js?v=20';
+import { ATTACKS, makeBrain } from './minotaur.js?v=20';
+import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=20';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=20';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -252,7 +253,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   const q = new THREE.Quaternion(), q2 = new THREE.Quaternion();
   const matrix = new THREE.Matrix4();
 
-  makePersonLookReal(model, person.grime);
+  makePersonLookReal(model, person.grime, person.name === 'Bigfoot');
   body.add(model);
   const tiny = [];             // what you only see from close by
   const layers = [];
@@ -321,7 +322,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     look.uncacheRoot(model);
   }
   for (const clip of animations) actions[clip.name] = mixer.clipAction(clip);
-  for (const name of [...Object.keys(PUNCHES), ...Object.keys(ATTACKS), 'Flinch', 'Stagger', 'Roar']) {
+  for (const name of [...Object.keys(PUNCHES), ...Object.keys(ATTACKS), ...Object.keys(MOVES), 'Flinch', 'Stagger', 'Roar', 'Lift', 'Throw', 'Down']) {
     if (!actions[name]) continue;
     actions[name].setLoop(THREE.LoopOnce);
     actions[name].clampWhenFinished = true;
@@ -348,7 +349,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   const has = (bone) => !gone.has(bone) && !ends[bone];
   /** A boss doesn't die from one good stab, until he is nearly finished. */
   const mortal = () => !person.boss || health < person.health * 0.28;
-  const brain = person.boss ? makeBrain({
+  const brain = person.boss ? (person.name === 'Bigfoot' ? makeBigfoot : makeBrain)({
     person, body, bones, rest, restInverse, actions, play, enter, noise,
     place: (name, target) => place(name, target),
     get yaw() { return yaw; }, set yaw(to) { yaw = to; },
@@ -365,6 +366,11 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     dust: (x, z, big) => effects?.dust(x, z, big),
     shake: (much) => effects?.shake(much, body.position),
     clash: (at, hard, guard, speed) => effects?.clash(at, hard, guard, speed),
+    // for Bigfoot: the rock in his hand, throwing it, and whom he picks up
+    rock: (at) => effects?.holdRock?.(enemy, at),
+    hurl(from, speed) { effects?.throwRock?.(from, speed); tell('hurl', from, speed); },
+    canGrab: () => !!you?.carry,
+    alive: (target) => target.alive?.() ?? true,
   }) : null;
   const canStand = () => !halved && !broken.spine && ['l', 'r'].every((s) => has(`thigh_${s}`) && has(`calf_${s}`) && !broken[`leg_${s}`]);
   const canPunch = (s) => !broken[`arm_${s}`] && has(`upperarm_${s}`) && has(`lowerarm_${s}`) && has(`hand_${s}`);
@@ -602,7 +608,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     }
 
     if (isUp()) {
-      pace += THREE.MathUtils.clamp(wanted - pace, -seconds * 9, seconds * 5);
+      pace += THREE.MathUtils.clamp(wanted - pace, -seconds * (brain ? 14 : 9), seconds * (brain ? 9 : 5));
       body.position.addScaledVector(a.set(Math.sin(yaw), 0, Math.cos(yaw)), pace * seconds);
     }
     body.position.addScaledVector(push, seconds);
@@ -2632,7 +2638,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     if (shock === null && onHead) level += 0.75;
     if (unsteady > 0) level += 1;
     if (state === 'punching') level += 0.2;
-    if (brain) return brain.hit(level, amount);
+    if (brain) return brain.hit(level, amount, boneName);
     if (onHead && heavy && power > 0.72 && Math.random() < 0.55) { shovedBack(swing, 1.2 * power); return knockOut(random(5, 9)); }
     stagger(level + random(-0.2, 0.2), swing, power);
   }
@@ -3500,6 +3506,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     '!shove': (bone, out, into) => shove(bone, out.clampLength(0, 1), THREE.MathUtils.clamp(into, 0, 8), 0.09),
     '!breakBone': (part, out) => { if (SIDES.some((one) => one.part === part) && !brain) breakBone(part, out); },
     '!vital': (what) => { if (/^(brain|throat|heart)$/.test(what)) vital(what); },
+    hurl: (from, speed) => { if (brain) effects?.throwRock?.(from, speed.clampLength(0, 24)); },
     pound: (at, big, much) => { if (brain) pound(at, THREE.MathUtils.clamp(big, 0, 2), THREE.MathUtils.clamp(much, 0, 1)); },
     noise: (kind, at, loud, pitch) => noise(kind, at, Math.min(loud, 1.2), THREE.MathUtils.clamp(pitch, 0.5, 2)),
     '!lose': (amount) => lose(THREE.MathUtils.clamp(amount, 0, 200)),

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=19';
-import { makeAnimal } from './animals.js?v=19';
-import { makeEnemy } from './enemy.js?v=19';
-import { PEOPLE } from './people.js?v=19';
-import { dress } from './avatar.js?v=19';
-import { getReady, isSending, sendPictures } from './smooth.js?v=19';
+import { countModels } from './gashes.js?v=20';
+import { makeAnimal } from './animals.js?v=20';
+import { makeEnemy } from './enemy.js?v=20';
+import { PEOPLE } from './people.js?v=20';
+import { dress } from './avatar.js?v=20';
+import { getReady, isSending, sendPictures } from './smooth.js?v=20';
 
 // Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -225,7 +225,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
         if (!one.gltf || !gore || isSending() || (!active && !one.ready)) continue; // first everything about him goes to the graphics chip
         coming.splice(coming.indexOf(one), 1);
         if (one.ready) { one.ready(make(one)); break; }                          // one at a time, so nothing stutters
-        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? BOSS_FROM : one.person.animal === 'chicken' ? 1.9 : one.person.animal ? 3 : one.manner !== 'fight' ? 2.8 : PICKED_FROM, head);
+        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? one.person.from ?? BOSS_FROM : one.person.animal === 'chicken' ? 1.9 : one.person.animal ? 3 : one.manner !== 'fight' ? 2.8 : PICKED_FROM, head);
         enemy.hide(true); // until everything about him is ready to be drawn
         getReady(renderer, head, scene, enemy.looks ?? enemy.object).then(() => enemy.hide(false));
         enemy.wait(one.person.boss ? 0.4 : 0.8);

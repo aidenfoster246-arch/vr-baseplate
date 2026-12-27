@@ -41,7 +41,10 @@ Open that link in your headset's browser and press **Enter VR**.
   - Turn: do the same with your right hand, and pull it to the side.
   - Menu: look at the palm of your open left hand. There is a button on it: touch it with your right index finger. Then push the buttons with your finger, or point and pinch.
   - Keep your hands where the headset can see them. Very quick swings are harder for it to follow than with controllers.
-- **The Minotaur:** a boss, last on the enemy page of the menu. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
+- **Bigfoot:** a boss of 4 metres, on the enemy page of the menu. He runs at you as soon as he sees you. He punches, swings, kicks and stamps, picks you up and throws you away, and throws rocks when you stay far away.
+  - His head is much too high, so hit his legs. After enough hits one of them gives way, and he comes down on his hands for a few seconds: then hit his head.
+  - When he holds you, hurt his hand or his face, and he drops you. A heavy weapon in his way can stop his fists, but not his feet.
+- **The Minotaur:** a boss, on the enemy page of the menu. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
   - Dodge, or hold your weapon in the way of his axe. A heavy weapon in two hands stops it. A light one in one hand only takes some of the force out of it.
   - Good blocks and hard hits cost him his balance. While he reels, his head comes down and everything hurts him more.
   - Below about half of his health he gets angry and faster. One stab in the heart is not enough for him, and his head only comes off when he is nearly finished.

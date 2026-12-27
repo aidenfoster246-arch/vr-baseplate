@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=19';
-import { makeNet } from './net.js?v=19';
-import { ANYONE, PEOPLE } from './people.js?v=19';
-import { KINDS } from './weapons.js?v=19';
-import { WEARS } from './avatar.js?v=19';
+import { JOINTS } from './body.js?v=20';
+import { makeNet } from './net.js?v=20';
+import { ANYONE, PEOPLE } from './people.js?v=20';
+import { KINDS } from './weapons.js?v=20';
+import { WEARS } from './avatar.js?v=20';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -37,7 +37,7 @@ function unpack(x) {
 // With a ? it can be left out.
 const TAKES = Object.entries({
   spray: 'vvvns?', chunks: 'vvvnn?n?', soak_mark: 'vvvnnn?', soak_stream: 'vvnn', soak_soakFrom: 'ovvvnn', wound: 'novvvnnnnbs?', dent: 'vvnn', bleed: 'ovvvnnn',
-  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', open: 'vn', '!sleep': 'n', '!sweep': 'bvnb', beast: 'sn?n?', '!beast': 'sn?n?', '!limb': 'sn', dying: 'bnno?v?v?',
+  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', open: 'vn', hurl: 'vv', '!sleep': 'n', '!sweep': 'bvnb', beast: 'sn?n?', '!beast': 'sn?n?', '!limb': 'sn', dying: 'bnno?v?v?',
   '!hurt': 'onvnb?n?', '!kicked': 'ovn', '!shove': 'ovn', '!vital': 's', '!breakBone': 'sv?', noise: 'svnn', pound: 'vnn', '!lose': 'n', '!pulledOut': 'n', '!bleedOut': 'bno?v?v?', '!holdOnto': 'ovvon',
 }).reduce((all, [what, types]) => all.set(what, types.match(/.\??/g)), new Map());
 const isId = (x) => Number.isInteger(x) && x > 0 && x < 65536;
@@ -87,7 +87,7 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message in your menu, `changed` is called when
  * the page of the menu has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {} }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {} }) {
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
   let look = Math.floor(Math.random() * PEOPLE.length), wear = 'none', chosen = false;
@@ -609,6 +609,11 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       let from;
       try { from = unpack(what.f); } catch { return; }
       if (from?.isVector3 && typeof what.z === 'string') what.z === 'block' ? blockedAt(from) : struck(THREE.MathUtils.clamp(what.d, 0, 90), what.z.slice(0, 8), from, isNumber(what.k) ? THREE.MathUtils.clamp(what.k, 0, 7) : 0);
+    } else if (what.t === 'carry') { // Bigfoot of somebody else holds you, or throws you
+      let at = null, speed = null;
+      try { at = what.f ? unpack(what.f) : null; speed = what.v ? unpack(what.v) : null; } catch { return; }
+      if (at?.isVector3 && alive && at.distanceTo(head.getWorldPosition(new THREE.Vector3())) < 9) carry(at);
+      else if (speed?.isVector3) carry(null, speed);
     } else if (what.t === 'sink' || what.t === 'gone') {
       const thing = things.get(what.e);
       if (!thing || thing.owner !== id) return;
@@ -760,12 +765,18 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     fired(from, way) { if (net.room && others.size) net.send({ t: 'bang', f: pack(from), w: pack(way) }); },
     setMic(stream) { net.setMic(stream); changed(); },
     /** Everybody an enemy can go after: you and the other players. */
-    targets(headAt, hit, guards) {
+    targets(headAt, hit, guards, carry = null, moves = null) {
       all.length = 0;
-      if (!health.knockedOut && alive) all.push(self ??= { at: headAt, zone: me.zone, hit, guards });
+      if (!health.knockedOut && alive) all.push(self ??= { at: headAt, zone: me.zone, hit, guards, carry, moves, alive: () => !health.knockedOut });
       for (const other of others.values()) {
         if (!other.alive || !other.avatar?.seen.fresh) continue;
         other.target ??= { at: other.eyes, zone: (name, target) => other.avatar?.zone(name, target) ?? null, hit: (damage, zone, from, throws = 0) => net.sendTo(other.id, { t: 'punch', d: short(damage), z: zone, f: pack(from), k: short(throws) }), guards: () => guardsOf(other) };
+        other.target.alive ??= () => other.alive && others.has(other.id);
+        other.target.carry ??= (at, speed) => { // he is picked up: his own headset moves him
+          if (at && clock - (other.carriedAt ?? -9) < 0.07) return;
+          other.carriedAt = clock;
+          net.sendTo(other.id, at ? { t: 'carry', f: pack(at) } : { t: 'carry', v: pack(speed) });
+        };
         all.push(other.target);
       }
       return all;

@@ -1,24 +1,25 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=19';
-import { Chest } from './chest.js?v=19';
-import { makeCrowd } from './crowd.js?v=19';
-import { makeHands } from './hands.js?v=19';
-import { makeHealth } from './health.js?v=19';
-import { dress, makeAvatars } from './avatar.js?v=19';
-import { makeGuns } from './guns.js?v=19';
-import { makeHint } from './hint.js?v=19';
-import { makeMe } from './me.js?v=19';
-import { makeMenu } from './menu.js?v=19';
-import { makeOnline } from './online.js?v=19';
-import { EDGE_TURNED } from './enemy.js?v=19';
-import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=19';
+import { makeBlood } from './blood.js?v=20';
+import { Chest } from './chest.js?v=20';
+import { makeRocks } from './rocks.js?v=20';
+import { makeCrowd } from './crowd.js?v=20';
+import { makeHands } from './hands.js?v=20';
+import { makeHealth } from './health.js?v=20';
+import { dress, makeAvatars } from './avatar.js?v=20';
+import { makeGuns } from './guns.js?v=20';
+import { makeHint } from './hint.js?v=20';
+import { makeMe } from './me.js?v=20';
+import { makeMenu } from './menu.js?v=20';
+import { makeOnline } from './online.js?v=20';
+import { EDGE_TURNED } from './enemy.js?v=20';
+import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=20';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=19';
-import { drawOnce, sendNext } from './smooth.js?v=19';
-import { makeSound } from './sound.js?v=19';
-import { makeSparks } from './sparks.js?v=19';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=19';
-import { SUN, makeWorld } from './world.js?v=19';
+import { makeRealHands } from './realhands.js?v=20';
+import { drawOnce, sendNext } from './smooth.js?v=20';
+import { makeSound } from './sound.js?v=20';
+import { makeSparks } from './sparks.js?v=20';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=20';
+import { SUN, makeWorld } from './world.js?v=20';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -268,6 +269,8 @@ function yourGuards() {
   return guards;
 }
 
+const rocks = makeRocks({ scene, sound, dust: sparks.dust, shake, edge: BASEPLATE_SIZE / 2, you: () => (health.knockedOut ? null : yourself), hit: (...how) => hitYou(...how) });
+const yourself = { at: headAt, zone: me.zone };
 const crowd = makeCrowd({
   scene,
   renderer,
@@ -279,13 +282,14 @@ const crowd = makeCrowd({
   effects: {
     drop: (at, speed) => weapons.lay('minoaxe', at, speed),
     dust: sparks.dust, feathers: sparks.feathers, shake,
+    holdRock: rocks.hold, throwRock: rocks.throw,
     clash(at, hard, guard, speed) {
       clang(at, hard, true, guard.weapon);
       guard.weapon?.knock(speed);
       guard.blocked?.(at);
     },
   },
-  targets: () => online.targets(headAt, hitYou, yourGuards),
+  targets: () => online.targets(headAt, hitYou, yourGuards, carryYou, pace),
   most: (n) => online.room(n),
   came: (enemy) => online.came(enemy),
   sinks: (enemy) => online.sinks(enemy),
@@ -293,6 +297,54 @@ const crowd = makeCrowd({
 });
 
 const thrown = new THREE.Vector3();     // how fast a really hard hit throws you back
+
+// --- Bigfoot picks you up and throws you. `carried.at` is where his hand is
+const carried = { on: false, flies: false, at: new THREE.Vector3(), speed: new THREE.Vector3(), seen: 0 };
+/** Somebody carries you at a place, or (without a place) lets go of you with a speed. */
+function carryYou(at, speed = null) {
+  if (at) { carried.on = true; carried.flies = false; carried.at.copy(at); carried.seen = 0; return; }
+  if (!carried.on) return;
+  carried.on = false;
+  carried.flies = true;
+  carried.speed.copy(speed ?? carried.speed.set(0, 0, 0)).clampLength(0, 12);
+}
+/** Moves you while you hang in his hand or fly through the air. Returns whether you do. */
+function fly(seconds) {
+  if (!carried.on && !carried.flies) return false;
+  head.getWorldPosition(headPosition);
+  const limit = BASEPLATE_SIZE / 2 - EDGE_DISTANCE;
+  if (carried.on) {
+    if ((carried.seen += seconds) > 0.8 || health.knockedOut) { carryYou(null); return true; }
+    // your chest is in his hand. It follows softly, so it doesn't shake
+    const by = 1 - Math.exp(-seconds * 9);
+    player.position.x += THREE.MathUtils.clamp((carried.at.x - headPosition.x) * by, -0.35, 0.35);
+    player.position.z += THREE.MathUtils.clamp((carried.at.z - headPosition.z) * by, -0.35, 0.35);
+    player.position.y = Math.max(player.position.y + THREE.MathUtils.clamp((carried.at.y + 0.36 - headPosition.y) * by, -0.35, 0.35), 0);
+    pace.set(0, 0, 0);
+    return true;
+  }
+  carried.speed.y -= 9.8 * seconds;
+  for (const axis of ['x', 'z']) {
+    const step = carried.speed[axis] * seconds;
+    if (Math.abs(headPosition[axis] + step) < limit) player.position[axis] += step; else carried.speed[axis] = 0;
+  }
+  player.position.y += carried.speed.y * seconds;
+  if (player.position.y > 0) return true;
+  const fell = -carried.speed.y;                                  // and you hit the ground
+  player.position.y = 0;
+  carried.flies = false;
+  thrown.copy(carried.speed).setY(0).multiplyScalar(0.6).clampLength(0, 6);
+  if (fell > 3) {
+    health.hit(THREE.MathUtils.clamp((fell - 2.5) * 4, 4, 24));
+    sound.play('fall', headAt, 1.2);
+    sound.play('thud', headAt, 1, 0.8);
+    sparks.dust(headAt.x, headAt.z, 0.8);
+    for (const grip of grips) buzz(grip, 1, 220);
+  }
+  player.updateMatrixWorld(true);
+  keepOffTable(head.getWorldPosition(headPosition), player.position, TABLE_GAP);
+  return true;
+}
 
 /** Something hits you. `zone` is where, `from` where it came from, and `throws` how hard it throws you back. */
 function hitYou(damage, zone, from, throws = 0, axe = false) {
@@ -327,6 +379,7 @@ const online = makeOnline({
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
   noise: (...what) => sound.play(...what),
   say: (text) => { menu.say(text); if (!menu.open) hint.say(text); },
+  carry: carryYou,
   changed: () => menu.change(ONLINE, online.items()),
   maimed: loseLimb,
   bang: (from, way) => guns.bang(from, way),
@@ -801,8 +854,7 @@ renderer.setAnimationLoop((time) => {
   if (renderer.xr.isPresenting) {
     realHands.update(seconds);
     turnAround(seconds);
-    walk(seconds);
-    sink(seconds);
+    if (!fly(seconds)) { walk(seconds); sink(seconds); }
     kick();
     player.updateMatrixWorld(true);
   }
@@ -820,6 +872,7 @@ renderer.setAnimationLoop((time) => {
   guns.update(seconds, (grip) => (menu.open ? 0 : triggerOf(grip)));
   if (reloads()) for (const grip of grips) { const gun = guns.inHand(grip); if (gun) guns.reload(gun); }
   blood.update(seconds);
+  rocks.update(seconds);
   sparks.update(seconds, headAt);
   sound.update();
   renderer.render(scene, head);
@@ -883,6 +936,8 @@ enter.addEventListener('click', async () => {
       me.open(null);
       me.glove(false);
       player.position.set(0, 0, 0);
+      carried.on = carried.flies = false;
+      rocks.clear();
       pace.set(0, 0, 0);
       turning = 0;
       player.rotation.set(0, 0, 0);
