@@ -21,7 +21,7 @@ const getLibrary = () => (library ??= new Promise((resolve, reject) => {
 
 /**
  * `on` has what should happen: `joined(id)`, `left(id)`, `message(id, what)` for things that must arrive, `move(id, numbers)` for
- * things that are sent many times a second, `voice(id, stream)`, `state(text)` for the watch, and `hello()` gives what others
+ * things that are sent many times a second, `voice(id, stream)`, `state(text)` for the menu, and `hello()` gives what others
  * should know about you.
  */
 export function makeNet(on) {

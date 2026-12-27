@@ -215,7 +215,7 @@ function makeBeast({ person, scene, blood, sound, size }) {
         else if (what === 'spray') blood.spray(...args);
         else if (what === 'beast') one.did(args[0], args[1], args[2] ?? 0);
         else if (what === '!hurt' && !one.puppet) { one.quiet = false; one.hurt(args[0] === 'head' ? 'head' : 'body', clamp(args[1], 0, 200), args[2].clampLength(0, 1), clamp(args[3], 0, 1)); }
-        else if (what === '!beast' && !one.puppet) { one.quiet = false; one.did(args[0], args[1], args[2] ?? 0); }
+        else if (what === '!beast' && !one.puppet) { one.quiet = false; one.does(args[0], args[1], args[2] ?? 0); }
       } catch (error) { console.warn('That did not work here:', what, error); }
       one.quiet = false;
     },

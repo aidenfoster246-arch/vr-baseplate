@@ -181,6 +181,7 @@ function runsInto(weapon, a, b, fat, list, line) {
   const met = (name) => ((weapon.met ??= {})[`${line} ${name}`] ??= { side: 0, seen: 0, since: 0 });
   const { path } = weapon;
   path.speedAt(path.to, swingSpeed);
+  if (weapon.swing.lengthSq() > swingSpeed.lengthSq() * 1.5) swingSpeed.copy(weapon.swing); // a swing that just started
   const quick = swingSpeed.length();
   swingWay.subVectors(path.to, path.from).normalize();
   const thrusts = quick > (weapon.blunt ? 0.25 : 0.05) && swingSpeed.dot(weapon.point === path ? swingWay : swingWay.subVectors(weapon.point.to, weapon.point.from).normalize()) > quick * (quick < 0.4 ? 0.75 : 0.55);
@@ -399,7 +400,10 @@ const menu = makeMenu({
     { title: 'Online', across: 2, down: 4, items: online.items() },
   ],
   typed: () => avatars.typed,
-  fingers: () => ['l', 'r'].map((s) => (me.ready ? me.bones[`index_03_${s}`] : null)),
+  fingers: () => ['l', 'r'].map((s) => { // a hand that holds something can't tap
+    const grip = gripOf(s === 'l' ? 'left' : 'right');
+    return me.ready && grip && !grip.userData.weapon && !grip.userData.holding && !grip.userData.lost ? me.bones[`index_03_${s}`] : null;
+  }),
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
   picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked][page](item),
 });

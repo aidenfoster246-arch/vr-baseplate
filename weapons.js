@@ -501,6 +501,8 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
   const TURNS = 0.07;                // how easily it turns around your hand, compared to how easily your hand gives way
   function lean(seconds, first) {
     const back = change.copy(player.quaternion).invert();
+    // how fast its end goes right now, which is newer than what the path knows
+    weapon.swing.crossVectors(weighs.turning, long.set(0, high - first.at, 0).applyQuaternion(weighs.turn)).add(weighs.going).applyQuaternion(player.quaternion);
     const on = (x, y, target) => target.set(x * Math.cos(rolls), y - first.at, -x * Math.sin(rolls)).applyQuaternion(weighs.turn).add(weighs.at).applyMatrix4(player.matrixWorld);
     for (let round = 0; round < 2; round++) {
       contacts.length = 0;
@@ -629,6 +631,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     dripping: 0,      // seconds it still drips
     passing: 0,       // seconds it still goes on through what it just cut
     leans: 0,         // more than 0: it lies against something
+    swing: new THREE.Vector3(),
     pushes: new THREE.Vector3(), // how far your hand is ahead of it, because something is in its way
     knocks: 0,        // more than 0: its handle just hit somebody
     bounced: 0,       // more than 0: it just bounced off something, so it doesn't cut

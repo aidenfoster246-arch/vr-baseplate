@@ -68,6 +68,7 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
   let over = null, still = 0;
   const pulls = [true, true];   // whether each trigger is held
   const taps = [false, false];  // whether each finger is through the panel
+  const waits = [0, 0];         // seconds until each finger can tap again
 
   // ---------------------------------------------------------------- drawing
 
@@ -253,14 +254,15 @@ export function makeMenu({ scene, player, head, buzz, pages, picked, pointed = (
       let found = null;
       // your finger: push it through the button
       fingers().forEach((bone, i) => {
-        if (!bone) return;
+        waits[i] -= seconds;
+        if (!bone || waits[i] > 0) return;
         tip.set(0, 0.022, 0).applyMatrix4(bone.matrixWorld);
         board.worldToLocal(tip);
         const inside = Math.abs(tip.x) < WIDE / 2 && Math.abs(tip.y) < TALL / 2;
         const spot = inside && tip.z < 0.07 && tip.z > -0.06 ? spotAt(tip.x, tip.y) : null;
         if (spot) found = { spot, side: i };
         const through = !!spot && tip.z < FINGER * 0.4;
-        if (through && !taps[i]) { spot.act(); buzz(i ? 'right' : 'left', 0.7, 50); found = null; }
+        if (through && !taps[i]) { waits[i] = 0.35; spot.act(); buzz(i ? 'right' : 'left', 0.7, 50); found = null; }
         taps[i] = through || (taps[i] && inside && tip.z < FINGER);
       });
       // or the beam

@@ -1,6 +1,6 @@
 # VR Baseplate
 
-A small VR game that runs in a headset's web browser: choose from 15 different enemies, a Minotaur boss and 22 weapons, or fight with your fists and feet. You can grab enemies anywhere and take body parts off.
+A small VR game that runs in a headset's web browser: choose from 15 different enemies, a Minotaur boss, friends, dummies, a chicken, a snake and 24 weapons, or fight with your fists and feet. You can grab enemies anywhere and take body parts off.
 
 **It has a lot of realistic blood and gore, so it is not for young children.**
 
@@ -10,17 +10,23 @@ Open that link in your headset's browser and press **Enter VR**.
 
 - **Walk:** left thumbstick, the way you look. Hold the left trigger to run.
 - **Turn:** right thumbstick, or your real body.
-- **Your watch:** look at the watch on your left wrist, as if you want to know the time, or press X. A scroll wheel appears above it, with all the weapons on one page and all the enemies on the other.
-  - Turn the wheel with the right thumbstick (up and down), or push it with your right finger. Right thumbstick left or right changes the page.
-  - Right trigger picks. A weapon appears in your hand, and the one you had disappears. Pick the weapon you already hold to put it away.
-  - An enemy you pick appears in front of you. Six at once is the most. Nobody comes by himself, so you decide when the next fight starts.
-- **Weapons:** long sword, katana, saber, machete, dagger, mace, war hammer, battle axe, axe, hatchet, sledgehammer, crowbar, baseball bat, pickaxe, shovel, giant hammer, morning star, spiked bat, chain mace, chainsaw, spear and scythe. A new weapon stays in your open hand until you squeeze the grip button and let go.
-- **Playing online:** the third page of the watch. Make a room and tell your friends the code, enter somebody else's code, or go into a public room. Up to six players fit in one room.
+- **The menu:** press **X** on your left controller. The three-line button works too, if your headset lets the game have it (most headsets keep it for themselves). Point at something and pull the trigger. The right thumbstick changes the page, and scrolls through a long list.
+  - **Weapons:** a weapon appears in your hand, and the one you had disappears. Pick the weapon you already hold to put it away.
+  - **Enemies:** the one you pick appears in front of you. Six at once is the most. Nobody comes by himself, so you decide when the next fight starts.
+  - **Friends:** a friend who only walks around (and runs away if you hurt him), a dummy that does nothing at all, a chicken, and a snake that bites when you come too close. All of them can be hurt and killed. **Clean up** sends everybody away.
+  - **Avatar:** be one of the 15 people. A small figure next to the menu shows what you look like, and other players see you like that. The game remembers it.
+  - **Codes:** type a code to unlock something to wear. The codes so far: `PUG HAT` (a black hoodie and a cap with a pug on it), `GORILLA MASK` and `PUG MASK`. You can put it on and take it off on the avatar page.
+  - **Online:** see below.
+- **Weapons:** long sword, katana, saber, machete, dagger, mace, war hammer, battle axe, axe, hatchet, sledgehammer, crowbar, baseball bat, pickaxe, shovel, giant hammer, morning star, spiked bat, chain mace, chainsaw, spear, scythe, Glock 19 and boxing gloves. A new weapon stays in your open hand until you squeeze the grip button and let go.
+- **Playing online:** the last page of the menu. Make a room and tell your friends the code, enter somebody else's code, or go into a public room. Up to six players fit in one room.
   - You see each other's whole body, with your real head and hands. You can hit, stab and cut each other. When you die, your body stays there and you wake up somewhere else.
   - Everybody can pick enemies, and everybody can fight, grab and cut the same ones. They go after whoever is nearest. With more players, fewer enemies fit in.
-  - To talk, press **Turn on microphone** on the start page before you enter VR. In a room with a code your voice is on, in a public room it is off until you turn it on. On the watch you can turn off all voices, or only one player's.
+  - To talk, press **Turn on microphone** on the start page before you enter VR. In a room with a code your voice is on, in a public room it is off until you turn it on. On the online page you can turn off all voices, or only one player's.
   - You can't grab a living player.
 - **Weight:** every weapon has its own. A heavy one follows your hand slowly, hangs down, swings on when you stop, and hits harder. Two hands make it a lot easier.
+- **Glock 19:** the trigger shoots, and it points where your controller points. It holds 15 rounds. A or B reloads (Y in your left hand). A bullet in the head kills, others go in small and come out bigger, and can go on into whoever stands behind. You can hold it with two hands for less recoil.
+- **Boxing gloves:** you wear them on both hands. You don't have to squeeze to make a fist, and they leave bruises instead of cuts.
+- **Losing an arm or a leg:** it doesn't kill you. Hold a trigger and it grows back: first the bones, then the muscles, then the skin. Without a hand you can't hold anything, with one leg you hop, and with none you pull yourself along. Other players can cut them off, and so can the axes of the Minotaur.
 - **Chainsaw:** hold it and pull the trigger. It cuts whatever it touches, without swinging. With your own hands it runs as long as you hold it.
 - **Chain mace:** get the ball swinging first, then let it hit.
 - **Grab:** squeeze the grip button. You can take your weapon by any part, also by the blade, and most weapons with both hands. You can also grab an enemy anywhere: his arm, throat, foot, even one finger. Letting go drops or throws it.
@@ -32,9 +38,9 @@ Open that link in your headset's browser and press **Enter VR**.
   - Make a fist to grab a weapon or an enemy, and open your hand to let go or throw. A fist also punches. You can take small things between your thumb and finger.
   - Walk: pinch your left thumb and index finger, and pull your hand the way you want to go. Further is faster.
   - Turn: do the same with your right hand, and pull it to the side.
-  - Watch: turn the wheel with your finger, or pinch with your right hand and pull it up or down. A short pinch picks.
+  - Menu: tap the palm of your left hand with your right index finger. Then push the buttons with your finger, or point and pinch.
   - Keep your hands where the headset can see them. Very quick swings are harder for it to follow than with controllers.
-- **The Minotaur:** a boss, last on the enemy page of your watch. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
+- **The Minotaur:** a boss, last on the enemy page of the menu. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
   - Dodge, or hold your weapon in the way of his axe. A heavy weapon in two hands stops it. A light one in one hand only takes some of the force out of it.
   - Good blocks and hard hits cost him his balance. While he reels, his head comes down and everything hurts him more.
   - Below about half of his health he gets angry and faster. One stab in the heart is not enough for him, and his head only comes off when he is nearly finished.
@@ -43,7 +49,7 @@ Open that link in your headset's browser and press **Enter VR**.
 - **Weapons are solid:** they stop at a body and clash with the Minotaur's axes and with the weapons of other players, with sparks. A blade only cuts when its edge goes first. Your wrist helps a bit in a quick swing, but the back of a katana only smacks. An open hand can push enemies away.
 - **Axes** can get stuck in him. Pull hard to get them out. A slow pull drags him along.
 - **Deadly places:** a stab in the brain kills at once, a stab in the heart within a few seconds. Hits on the head count about double, hits on arms and legs about half.
-- **Choking:** grab him by the throat and hold on. He grabs at his neck, passes out after about 5 seconds, and dies if you don't let go.
+- **Choking:** grab him by the throat and hold on. He grabs at his neck, passes out after about 5 seconds, and dies if you don't let go. With two hands it goes faster.
 - **Fight:** swing, stab, smash or punch. Step back to dodge their punches. If you get knocked out, you wake up and carry on.
 - **Stabbing:** push the point of any weapon into him, anywhere, also slowly. Blunt weapons go in too, if you push harder. It stays in, so he moves along with your hand. Pull it out fast and he bleeds a lot more, or pull it hard to the side to tear it out. You can also let go and leave it in him, or throw it. There are 84 different wound models, and every weapon makes its own kind.
 - **Heads:** a good swing with a sharp weapon at his neck takes his head off, also when his hands are in the way. A hard swing goes on through everything it meets.
@@ -53,22 +59,26 @@ Open that link in your headset's browser and press **Enter VR**.
 - **Losing blood:** every open wound costs him blood. He presses his hand on it, gets pale and slow, and when nearly all of it is gone he sinks to his knees.
 - **Your body:** you have shoulders, arms and legs that follow your head and hands. If it looks too small or too tall, stand up straight for a moment.
 - **Their punches:** jabs, crosses, hooks, uppercuts, overhands and body shots, aimed at your head, jaw, chest, ribs or belly. They wind up first, so you can step aside or duck.
-- **Body parts:** a hard swing of a sword or an axe takes off an arm, leg, hand, finger or head. The dagger needs more cuts. Hammers only smash, but skulls give way. With bare hands it is very hard: hold him with one hand, pull at the part with the other, and keep pulling for 4 to 12 seconds. The rumble gets stronger the closer it is.
+- **Body parts:** a hard swing of a sword or an axe takes off an arm, leg, hand, finger or head. The dagger needs more cuts. Hammers only smash, but skulls give way. With bare hands, hold him with one hand, pull at the part with the other, and keep pulling for one to three seconds. The rumble gets stronger the closer it is. If you rip off his head, his spine comes along.
+- **In half:** cut him through the middle, or grab his chest with one hand and his hips with the other and pull. His heart, lungs, liver, stomach and bowels fall out.
+- **Bruises:** fists leave marks that get darker and swell, split his lip and give him a nosebleed.
+- **Slamming:** grab him by the head or neck and slam him against the table or the floor. It hurts him more every time, and his face loses its shape.
+- **Limping:** hit his knee, and he can't put his weight on that leg any more. Hit both, and he goes down.
 - **Bleeding:** the bigger the part he lost, the faster he bleeds out. Without a leg he crawls, and without hands he can't punch.
 
 Checked in Meta's headset emulator as a Quest 2 and a Quest 3.
 
-Settings are at the top of each file: `game.js` (your speed and turning), `weapons.js` (how heavy each weapon is and how hard it hits), `gashes.js` (the wounds), `online.js` (what you share with other players), `net.js` (how headsets find each other), `watch.js`, `realhands.js` (how you walk and grab with your own hands), `getup.js` (how they get up and sink to their knees), `people.js` (each enemy's health, speed and power), `enemy.js` (how they fight, how tough each body part is and how fast it bleeds), `blood.js` (how much blood each hit gives), `me.js` (your own body), `crowd.js` (how many can come at once), `minotaur.js` (how the boss fights), `sound.js` (what you hear), `sparks.js` and `health.js` (yours). `world.js` is the sky, sunlight and ground. If the headset can't keep up, the game makes the shadows simpler by itself. There is nothing to build. The 3D library is [three.js](https://threejs.org) (MIT licence, in `lib/`).
+Settings are at the top of each file: `game.js` (your speed and turning), `weapons.js` (how heavy each weapon is and how hard it hits), `gashes.js` (the wounds), `online.js` (what you share with other players), `net.js` (how headsets find each other), `menu.js`, `avatar.js` (the avatars and the codes), `animals.js` (the chicken and the snake), `guns.js` (the Glock and the gloves), `limbs.js` (how your arms and legs grow back), `realhands.js` (how you walk and grab with your own hands), `getup.js` (how they get up and sink to their knees), `people.js` (each enemy's health, speed and power), `enemy.js` (how they fight, how tough each body part is and how fast it bleeds), `blood.js` (how much blood each hit gives), `me.js` (your own body), `crowd.js` (how many can come at once), `minotaur.js` (how the boss fights), `sound.js` (what you hear), `sparks.js` and `health.js` (yours). `world.js` is the sky, sunlight and ground. If the headset can't keep up, the game makes the shadows simpler by itself. There is nothing to build. The 3D library is [three.js](https://threejs.org) (MIT licence, in `lib/`).
 
 The enemies' and your own hands' bodies, skins, hair and clothes are adapted from [MakeHuman](http://www.makehumancommunity.org) assets, which are released as CC0 (public domain). None of them are real people.
 
-The weapons and the watch come from [Poly Haven](https://polyhaven.com), which gives everything away as CC0 (public domain), through the copy on [zuujis-cc0](https://github.com/zuujis-cc0). They were turned, cleaned up and made smaller for this game. Made by Ulan Cabanilla (saber, machete, mace, axe, battle axe), James Ray Cock and Ulan Cabanilla (long sword, war hammer, hatchet), Tal Swicegood (katana), Sofia Pahaoja (dagger), Dylan Guzman (sledgehammer), Alexander Otterbeck (crowbar), Enrique Martín (baseball bat), Dennis Halbeck (pickaxe), Blemonade (shovel) and Adrian C (watch).
+The older weapons come from [Poly Haven](https://polyhaven.com), which gives everything away as CC0 (public domain), through the copy on [zuujis-cc0](https://github.com/zuujis-cc0). They were turned, cleaned up and made smaller for this game. Made by Ulan Cabanilla (saber, machete, mace, axe, battle axe), James Ray Cock and Ulan Cabanilla (long sword, war hammer, hatchet), Tal Swicegood (katana), Sofia Pahaoja (dagger), Dylan Guzman (sledgehammer), Alexander Otterbeck (crowbar), Enrique Martín (baseball bat), Dennis Halbeck (pickaxe) and Blemonade (shovel).
 
 The newer weapons come from [OpenGameArt](https://opengameart.org), also through zuujis-cc0, and are CC0 (public domain) too: the chainsaw by loafbrr_1, the morning star by Lucian Pavel, the spear by nisu, the scythe by Teh_Bucket, the giant hammer by laleksic, the spiked ball of the chain mace by yd, and the brain by Drummyfish. The spiked bat is the baseball bat with nails added. The wounds, the raw flesh and the chain were made for this game.
 
-The Minotaur and his axes were made for this game too. His body started as a MakeHuman body.
+The Minotaur and his axes were made for this game too, and so were the chicken, the snake, the pug and gorilla masks, the pug cap, the hoodie, the boxing gloves, the Glock, the organs and the bones. The Minotaur's body and the hoodie started as MakeHuman models. The Glock is not made or approved by the company of that name.
 
-The sounds are CC0 (public domain) recordings from [OpenGameArt](https://opengameart.org), through zuujis-cc0, cut and mixed for this game: by StarNinjas, MedicineStorm, Zane Little Music, qubodup, artisticdude, rubberduck, thebardofblasphemy, pauliuw, mikeask, trazzz123, hc, TinyWorlds, EZduzziteh and Aharabada.
+The sounds are CC0 (public domain) recordings from [OpenGameArt](https://opengameart.org), through zuujis-cc0, cut and mixed for this game: by StarNinjas, MedicineStorm, Zane Little Music, qubodup, artisticdude, rubberduck, thebardofblasphemy, pauliuw, mikeask, trazzz123, hc, TinyWorlds, EZduzziteh, Aharabada, Eldritch Grim, Tabasco, kurt, zer0_sol and SpringySpringo. The chicken, the snake and the falling casings were made with a synthesizer.
 
 How the fighting works was inspired by VR sword fighting games such as Blade & Sorcery. This game has nothing to do with their makers, and uses none of their code, models or sounds.
 
