@@ -17,3 +17,7 @@ export const PEOPLE = [
   { file: '14', name: 'Metalhead', grime: 0.6, health: 95, speed: 1.08, power: 1.00, height: 1.89, girth: 0.97 },
   { file: '15', name: 'Carpenter', grime: 0.9, health: 140, speed: 0.90, power: 1.30, height: 1.88, girth: 1.11 },
 ];
+
+// The boss. `tough` is how much harder it is to cut something off him, and `snout` where his nose is, seen from his head.
+export const MINOTAUR = { file: '16', name: 'Minotaur', boss: true, grime: 0.2, health: 1300, speed: 1.00, power: 1.00, height: 2.604, girth: 1.22, tough: 3.4, snout: [0, -0.18, 0.36] };
+export const EVERYONE = [...PEOPLE, MINOTAUR];

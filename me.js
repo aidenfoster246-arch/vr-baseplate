@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=14';
-import { makePersonLookReal, patch } from './looks.js?v=14';
-import { handFrame } from './realhands.js?v=14';
-import { JOINTS } from './body.js?v=14';
-import { flightHits, frame, middleOf } from './reach.js?v=14';
-import { Soak } from './soak.js?v=14';
+import { makeWounds } from './blood.js?v=15';
+import { makePersonLookReal, patch } from './looks.js?v=15';
+import { handFrame } from './realhands.js?v=15';
+import { JOINTS } from './body.js?v=15';
+import { flightHits, frame, middleOf } from './reach.js?v=15';
+import { Soak } from './soak.js?v=15';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -265,6 +265,34 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     bones[names[2]].updateMatrixWorld(true);
   }
 
+  // ---------------------------------------------------------------- kicking
+
+  // Your right leg: the knee comes up, the foot shoots out, and it goes back. You kick as high as you look.
+  const KICKS_FOR = 0.62;
+  const kick = {
+    time: 9, high: 1, amount: 0, out: 0, met: new Set(), at: new THREE.Vector3(),
+    path: { from: new THREE.Vector3(), to: new THREE.Vector3(), oldFrom: new THREE.Vector3(), oldTo: new THREE.Vector3(), speed: new THREE.Vector3(), speedAt: (_, target) => target.copy(kick.path.speed) },
+  };
+  function moveKick(seconds, size) {
+    kick.time += seconds;
+    const t = kick.time;
+    if (t > KICKS_FOR) { kick.amount = kick.out = 0; return; }
+    kick.amount = t < 0.12 ? smooth(t / 0.12) : 1 - smooth((t - 0.34) / 0.28);
+    kick.out = t < 0.12 ? 0 : t < 0.23 ? ((t - 0.12) / 0.11) ** 1.3 : 1 - smooth((t - 0.29) / 0.18);
+    const near = v1.copy(hips).addScaledVector(front, 0.24 * size).addScaledVector(left, -0.09 * size).setY(0.50 * size);
+    const far = v2.copy(hips).addScaledVector(front, 0.90 * size).addScaledVector(left, -0.03 * size).setY(kick.high * size);
+    kick.at.lerpVectors(near, far, kick.out);
+  }
+  function followKick(seconds) {
+    const { path } = kick;
+    path.oldFrom.copy(path.from);
+    path.oldTo.copy(path.to);
+    place('foot_r', path.from);
+    place('ball_r', path.to).addScaledVector(v1.subVectors(path.to, path.from), 0.45);
+    if (kick.time < seconds * 1.5) { path.oldFrom.copy(path.from); path.oldTo.copy(path.to); }
+    path.speed.subVectors(path.to, path.oldTo).divideScalar(Math.max(seconds, 0.004)).clampLength(0, 9);
+  }
+
   // ---------------------------------------------------------------- legs
 
   const foot = new THREE.Vector3(), hip = new THREE.Vector3(), knee = new THREE.Vector3(), footTurn = new THREE.Quaternion();
@@ -334,7 +362,9 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
 
       // ankle height, a bit higher on your toes
       foot.y += (home[`foot_${s}`].y + Math.max(Math.sin(tilt), 0) * 0.13) * size;
-      footTurn.setFromAxisAngle(UP, THREE.MathUtils.lerp(one.yaw, footYaw, going)).multiply(q3.setFromAxisAngle(v1.set(1, 0, 0), tilt));
+      const kicks = i === 1 ? kick.amount : 0;
+      if (kicks > 0) foot.lerp(kick.at, kicks);
+      footTurn.setFromAxisAngle(UP, THREE.MathUtils.lerp(one.yaw, footYaw, Math.max(going, kicks))).multiply(q3.setFromAxisAngle(v1.set(1, 0, 0), THREE.MathUtils.lerp(tilt, 0.5 - 1.6 * kick.out, kicks)));
 
       const names = [`thigh_${s}`, `calf_${s}`, `foot_${s}`];
       const [H0, K0, F0] = names.map((name) => home[name]);
@@ -435,7 +465,9 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       }
       moveTrunk(seconds, size);
       for (const side of sides) moveArm(side, seconds, size);
+      moveKick(seconds, size);
       moveLegs(seconds, size);
+      if (kick.time < KICKS_FOR) followKick(seconds);
       moveFingers(seconds);
       root.updateMatrixWorld(true);
       soak.update(seconds);
@@ -469,6 +501,16 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       soak.soakFrom(bone, from, to, out, THREE.MathUtils.clamp(reach, 0.06, 0.3), quick);
       for (let i = 0; i < Math.min(streams, 5); i++) soak.stream(v1.copy(from).lerp(to, Math.random()).clone(), out, 0.004, 0.1 + Math.random() * 0.4);
     },
+    /** Kicks with your right leg, as high as you look. Returns false when you are still kicking. */
+    kick() {
+      if (!ready || kick.time < KICKS_FOR) return false;
+      kick.time = 0;
+      kick.met.clear();
+      kick.high = THREE.MathUtils.lerp(0.34, 1.22, smooth((v1.set(0, 0, -1).applyQuaternion(eyesTurn).y + 0.72) / 0.80));
+      return true;
+    },
+    /** Your foot while it can hit somebody, or null: { path, met }. */
+    get kicking() { return kick.time > 0.12 && kick.time < 0.32 ? kick : null; },
     /** You were moved without walking, so your legs don't have to follow. */
     jump() { started = false; for (const side of sides) side.foot.ready = false; },
 

@@ -1,0 +1,114 @@
+import * as THREE from 'three';
+
+// Everything you hear. All the short sounds are in one file (sounds/fight.ogg), and sounds/fight.json says where each one is.
+// Sounds come from the place where they happen. The chainsaw is made by the game itself.
+const MOST_AT_ONCE = 18;
+const FARTHEST = 45;          // further away than this you don't hear it (metres)
+const APART = 0.035;          // the same kind of sound can't start twice within this time (seconds)
+
+export function makeSound(head) {
+  let context = null, picture = null, out = null;
+  let places = {};            // for each kind of sound: [[start, length], …]
+  let playing = 0;
+  const lastOne = {}, lastTime = {};
+  const at = new THREE.Vector3(), ahead = new THREE.Vector3(), turn = new THREE.Quaternion();
+  const file = Promise.all([
+    fetch('./sounds/fight.ogg').then((answer) => answer.arrayBuffer()),
+    fetch('./sounds/fight.json').then((answer) => answer.json()),
+  ]).catch((error) => { console.warn('No sound.', error); return null; });
+
+  const sound = {
+    get ready() { return !!picture; },
+    get context() { return context; },
+    /** How many sounds were started, and the last few of them. */
+    count: 0, recent: [],
+    /** A browser only lets a page make sound after you clicked something. */
+    async start() {
+      if (context) return void context.resume?.();
+      try {
+        context = new AudioContext();
+        out = context.createDynamicsCompressor(); // so a lot of noise at once doesn't crackle
+        out.connect(context.destination);
+        const got = await file;
+        if (got) { picture = await context.decodeAudioData(got[0]); [, places] = got; }
+      } catch (error) { console.warn('No sound.', error); }
+    },
+    /** Plays one of the sounds of a kind at a place in the room. `loud` is 0 to 1, and `pitch` 1 is how it was recorded. */
+    play(kind, where, loud = 1, pitch = 1) {
+      const list = places[kind];
+      if (!list || loud < 0.03) return;
+      const now = context.currentTime;
+      if (playing >= MOST_AT_ONCE || now - (lastTime[kind] ?? -1) < APART) return;
+      if (where && at.setFromMatrixPosition(head.matrixWorld).distanceTo(where) > FARTHEST) return;
+      let i = Math.floor(Math.random() * list.length);
+      if (i === lastOne[kind]) i = (i + 1) % list.length;  // never the same one twice in a row
+      lastOne[kind] = i;
+      lastTime[kind] = now;
+      const source = context.createBufferSource(), volume = context.createGain();
+      source.buffer = picture;
+      source.playbackRate.value = pitch * (0.93 + Math.random() * 0.14);
+      volume.gain.value = Math.min(loud, 1.4) * 1.5;
+      source.connect(volume);
+      if (where) {
+        const from = context.createPanner();
+        Object.assign(from, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 1.6, rolloffFactor: 0.9 });
+        from.positionX.value = where.x; from.positionY.value = where.y; from.positionZ.value = where.z;
+        volume.connect(from).connect(out);
+      } else volume.connect(out);
+      const [start, long] = list[i];
+      source.start(now, start, long);
+      playing += 1;
+      source.onended = () => { playing -= 1; volume.disconnect(); };
+      sound.count += 1;
+      sound.recent.push(kind);
+      if (sound.recent.length > 40) sound.recent.shift();
+    },
+    /** An engine: `set(throttle, where)` makes it run, from 0 (off) to 1. */
+    engine() {
+      let parts = null;
+      return {
+        set(throttle, where, bites = 0) {
+          if (!context || (!parts && throttle < 0.04)) return;
+          if (!parts) {
+            const low = context.createOscillator(), high = context.createOscillator(), shape = context.createWaveShaper(), dull = context.createBiquadFilter(), volume = context.createGain(), from = context.createPanner();
+            low.type = high.type = 'sawtooth';
+            shape.curve = Float32Array.from({ length: 256 }, (_, i) => Math.tanh((i / 128 - 1) * 4));
+            dull.type = 'lowpass';
+            Object.assign(from, { distanceModel: 'inverse', refDistance: 1.4 });
+            low.connect(shape); high.connect(shape);
+            shape.connect(dull).connect(volume).connect(from).connect(out);
+            volume.gain.value = 0;
+            low.start(); high.start();
+            parts = { low, high, dull, volume, from };
+          }
+          const { low, high, dull, volume, from } = parts, now = context.currentTime, wobble = 1 + (Math.random() - 0.5) * 0.09;
+          const turns = (42 + 74 * throttle - 22 * bites) * wobble; // it gets slower and lower when it cuts
+          low.frequency.setTargetAtTime(turns, now, 0.03);
+          high.frequency.setTargetAtTime(turns * 2.02, now, 0.03);
+          dull.frequency.setTargetAtTime(500 + 2300 * throttle, now, 0.05);
+          volume.gain.setTargetAtTime(throttle < 0.04 ? 0 : 0.05 + 0.10 * throttle, now, 0.05);
+          from.positionX.value = where.x; from.positionY.value = where.y; from.positionZ.value = where.z;
+        },
+        stop() {
+          if (!parts) return;
+          parts.low.stop(); parts.high.stop();
+          parts.volume.disconnect();
+          parts = null;
+        },
+      };
+    },
+    /** Every picture: where your ears are. */
+    update() {
+      if (!context) return;
+      const { listener } = context;
+      at.setFromMatrixPosition(head.matrixWorld);
+      ahead.set(0, 0, -1).applyQuaternion(turn.setFromRotationMatrix(head.matrixWorld));
+      if (!listener.positionX) { listener.setPosition(at.x, at.y, at.z); listener.setOrientation(ahead.x, ahead.y, ahead.z, 0, 1, 0); return; }
+      listener.positionX.value = at.x; listener.positionY.value = at.y; listener.positionZ.value = at.z;
+      listener.forwardX.value = ahead.x; listener.forwardY.value = ahead.y; listener.forwardZ.value = ahead.z;
+      ahead.set(0, 1, 0).applyQuaternion(turn);
+      listener.upX.value = ahead.x; listener.upY.value = ahead.y; listener.upZ.value = ahead.z;
+    },
+  };
+  return sound;
+}

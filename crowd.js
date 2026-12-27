@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=14';
-import { makeEnemy } from './enemy.js?v=14';
-import { PEOPLE } from './people.js?v=14';
+import { countModels } from './gashes.js?v=15';
+import { makeEnemy } from './enemy.js?v=15';
+import { PEOPLE } from './people.js?v=15';
 
 // Everyone you fight. Nobody comes by himself: you pick them on your watch. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
 const STEPS_BACK = 8;         // how far away they start again after you were knocked out
 const PICKED_FROM = 4.5;      // how far away somebody you picked appears
+const BOSS_FROM = 8;          // and a boss
 const MOST = 6;               // how many can be alive at once, so the headset can keep up
 const APART = 0.75;           // they don't stand closer together than this
 
@@ -33,7 +34,7 @@ function resize(gltf, by) {
  * `targets()` tells who the enemies can go after: [{ at, zone, hit }]. `most(n)` can lower how many there may be at once,
  * and `came`, `sinks` and `goes` are called with your own enemies, so other players hear about them.
  */
-export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, targets = null, most = (n) => n, came = null, sinks = null, goes = null }) {
+export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, targets = null, most = (n) => n, came = null, sinks = null, goes = null, sound = null, effects = null }) {
   const loader = new GLTFLoader();
   countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
@@ -59,7 +60,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
 
   function make({ person, gltf, size, player = false }) {
     const own = person.height / NORMAL_HEIGHT;
-    return makeEnemy({ person, gltf: resize(gltf, (size ?? own) / own), size: size ?? own, player, gore, scene, renderer, blood, floorSize, you, hitPlayer });
+    return makeEnemy({ person, gltf: resize(gltf, (size ?? own) / own), size: size ?? own, player, gore, scene, renderer, blood, floorSize, you, hitPlayer, sound, effects });
   }
 
   function bring(one, playerAt, angle, distance) {
@@ -76,9 +77,10 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
         if (!one.isUp || !other.isUp) continue;
         look.subVectors(other.object.position, one.object.position).setY(0);
         const gap = look.length();
-        if (gap >= APART) continue;
+        const apart = one.person.boss || other.person.boss ? APART * 1.7 : APART;
+        if (gap >= apart) continue;
         if (gap < 0.01) look.set(1, 0, 0);
-        look.setLength((APART - gap) * 0.5);
+        look.setLength((apart - gap) * 0.5);
         if (!one.held && !one.puppet) one.object.position.sub(look);
         if (!other.held && !other.puppet) other.object.position.add(look);
       }
@@ -104,6 +106,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     /** Somebody you picked comes, right in front of you. Returns false if there are too many already. */
     pick(person) {
       if (people.length + coming.filter((one) => !one.player).length >= most(MOST)) return false;
+      if (person.boss && [...people, ...coming].some((one) => one.person.boss)) return false; // one of him is enough
       const one = { person, gltf: null };
       coming.push(one);
       load(person).then((gltf) => { if (coming.includes(one)) one.gltf = lineUp(gltf); }, (error) => {
@@ -178,8 +181,8 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
         if (!one.gltf || !gore || pictures.length || (!active && !one.ready)) continue; // first everything about him goes to the graphics chip
         coming.splice(coming.indexOf(one), 1);
         if (one.ready) { one.ready(make(one)); break; }                          // one at a time, so nothing stutters
-        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), PICKED_FROM);
-        enemy.wait(0.8);
+        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? BOSS_FROM : PICKED_FROM);
+        enemy.wait(one.person.boss ? 0.4 : 0.8);
         people.push(enemy);
         came?.(enemy);
       }

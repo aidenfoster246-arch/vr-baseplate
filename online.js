@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=14';
-import { makeNet } from './net.js?v=14';
-import { PEOPLE } from './people.js?v=14';
-import { KINDS } from './weapons.js?v=14';
+import { JOINTS } from './body.js?v=15';
+import { makeNet } from './net.js?v=15';
+import { EVERYONE, PEOPLE } from './people.js?v=15';
+import { KINDS } from './weapons.js?v=15';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -37,7 +37,7 @@ function unpack(x) {
 const TAKES = Object.entries({
   spray: 'vvvns?', chunks: 'vvvnn?n?', soak_mark: 'vvvnnn?', soak_stream: 'vvnn', soak_soakFrom: 'ovvvnn', wound: 'novvvnnnnbs?', dent: 'vvnn', bleed: 'ovvvnnn',
   change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvv', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', dying: 'bnno?v?v?',
-  '!hurt': 'onvnb?', '!lose': 'n', '!pulledOut': 'n', '!bleedOut': 'bno?v?v?', '!holdOnto': 'ovvon',
+  '!hurt': 'onvnb?n?', '!kicked': 'ovn', '!shove': 'ovn', '!vital': 's', '!breakBone': 'sv?', noise: 'svnn', pound: 'vnn', '!lose': 'n', '!pulledOut': 'n', '!bleedOut': 'bno?v?v?', '!holdOnto': 'ovvon',
 }).reduce((all, [what, types]) => all.set(what, types.match(/.\??/g)), new Map());
 const isId = (x) => Number.isInteger(x) && x > 0 && x < 65536;
 const newId = () => 1 + Math.floor(Math.random() * 65534);
@@ -86,7 +86,7 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message on your watch, `changed` is called when
  * the page of the watch has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, say, changed, moveTo }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo }) {
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
   let look = Math.floor(Math.random() * PEOPLE.length);
@@ -145,17 +145,17 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     const { enemy } = thing;
     if (!enemy) return;
     const { position } = enemy.object;
-    net.sendTo(to, { t: 'spawn', e: thing.id, p: PEOPLE.indexOf(enemy.person), s: short(enemy.size), x: short(position.x), z: short(position.z), y: short(enemy.yaw) });
+    net.sendTo(to, { t: 'spawn', e: thing.id, p: EVERYONE.indexOf(enemy.person), s: short(enemy.size), x: short(position.x), z: short(position.z), y: short(enemy.yaw) });
     for (let i = 0; i < thing.log.length; i += 50) net.sendTo(to, { t: 'do', e: thing.id, l: thing.log.slice(i, i + 50), old: true });
     enemy.sayDying();
   }
 
   /** Somebody else's enemy comes into your game. */
   function gotSpawn(from, { e, p, s, x, z, y }) {
-    if (!isId(e) || things.has(e) || things.size >= MOST_THINGS || !PEOPLE[p] || ![s, x, z, y].every(isNumber)) return;
+    if (!isId(e) || things.has(e) || things.size >= MOST_THINGS || !EVERYONE[p] || ![s, x, z, y].every(isNumber)) return;
     const thing = { id: e, owner: from, enemy: null, queue: [], out: [], log: [], track: new Track() };
     things.set(e, thing);
-    crowd.fetch(PEOPLE[p], THREE.MathUtils.clamp(s, 0.7, 1.3), false, (enemy) => {
+    crowd.fetch(EVERYONE[p], THREE.MathUtils.clamp(s, 0.7, 1.45), false, (enemy) => {
       if (things.get(e) !== thing) return void enemy.remove();
       enemy.appear(v1.set(x, 0, z), y, 0.001);
       enemy.shareWith(sharing(thing));
@@ -302,6 +302,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
         lastHit = { by: from, at: clock };
         struck(THREE.MathUtils.clamp(args[0], 0, 60) * PLAYER_HURT, 'chest', other.eyes);
       } else if (what === '!pulledOut') struck(6, 'chest', other.eyes);
+      else if (what === '!kicked') { lastHit = { by: from, at: clock }; struck(9 * Math.min(args[2], 1), 'chest', other.eyes, 4 * Math.min(args[2], 1)); }
+      else if (what === 'noise') noise(...args);
       else if (what === 'bleed') me.wounded(...args);
       else if (what === 'spray') spray(...args);
       else if (what === 'chunks') chunks(...args);
@@ -591,7 +593,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       lastHit = { by: null, at: clock };
       let from;
       try { from = unpack(what.f); } catch { return; }
-      if (from?.isVector3 && typeof what.z === 'string') struck(THREE.MathUtils.clamp(what.d, 0, 60), what.z.slice(0, 8), from);
+      if (from?.isVector3 && typeof what.z === 'string') what.z === 'block' ? blockedAt(from) : struck(THREE.MathUtils.clamp(what.d, 0, 90), what.z.slice(0, 8), from, isNumber(what.k) ? THREE.MathUtils.clamp(what.k, 0, 7) : 0);
     } else if (what.t === 'sink' || what.t === 'gone') {
       const thing = things.get(what.e);
       if (!thing || thing.owner !== id) return;
@@ -646,6 +648,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
 
   // ---------------------------------------------------------------- the page on your watch
 
+  let self = null;
   let typing = null;           // the digits of a code so far, or null
   const DIGITS = [...'0123456789'].map((name) => ({ key: 'digit', name, big: true }));
   const items = () => {
@@ -717,6 +720,15 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     }
   }
 
+  /** The weapon of another player, when a boss swings at him. */
+  const guardsOf = (other) => {
+    if (!other.weapon || other.weapon.leaving) return [];
+    const guard = (other.guard ??= { from: new THREE.Vector3(), to: new THREE.Vector3(), strength: 0, blocked: (at) => net.sendTo(other.id, { t: 'punch', d: 0, z: 'block', f: pack(at) }) });
+    other.weapon.line(guard.from, guard.to);
+    guard.strength = 0.72 * (0.55 + 0.35 * Math.sqrt(other.weapon.mass));
+    return [guard];
+  };
+
   const all = [];
   return {
     net, others, things, items, picked, register,
@@ -726,12 +738,12 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     get look() { return PEOPLE[look]; },
     setMic(stream) { net.setMic(stream); changed(); },
     /** Everybody an enemy can go after: you and the other players. */
-    targets(headAt, hit) {
+    targets(headAt, hit, guards) {
       all.length = 0;
-      if (!health.knockedOut && alive) all.push({ at: headAt, zone: me.zone, hit });
+      if (!health.knockedOut && alive) all.push(self ??= { at: headAt, zone: me.zone, hit, guards });
       for (const other of others.values()) {
         if (!other.alive || !other.avatar?.seen.fresh) continue;
-        other.target ??= { at: other.eyes, zone: (name, target) => other.avatar?.zone(name, target) ?? null, hit: (damage, zone, from) => net.sendTo(other.id, { t: 'punch', d: short(damage), z: zone, f: pack(from) }) };
+        other.target ??= { at: other.eyes, zone: (name, target) => other.avatar?.zone(name, target) ?? null, hit: (damage, zone, from, throws = 0) => net.sendTo(other.id, { t: 'punch', d: short(damage), z: zone, f: pack(from), k: short(throws) }), guards: () => guardsOf(other) };
         all.push(other.target);
       }
       return all;

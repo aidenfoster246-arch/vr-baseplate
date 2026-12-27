@@ -1,15 +1,18 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=14';
-import { makeCrowd } from './crowd.js?v=14';
-import { makeHands } from './hands.js?v=14';
-import { makeHealth } from './health.js?v=14';
-import { makeMe } from './me.js?v=14';
-import { makeOnline } from './online.js?v=14';
-import { PEOPLE } from './people.js?v=14';
-import { makeRealHands } from './realhands.js?v=14';
-import { makeWatch } from './watch.js?v=14';
-import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=14';
-import { SUN, makeWorld } from './world.js?v=14';
+import { makeBlood } from './blood.js?v=15';
+import { makeCrowd } from './crowd.js?v=15';
+import { makeHands } from './hands.js?v=15';
+import { makeHealth } from './health.js?v=15';
+import { makeMe } from './me.js?v=15';
+import { makeOnline } from './online.js?v=15';
+import { EDGE_TURNED } from './enemy.js?v=15';
+import { EVERYONE } from './people.js?v=15';
+import { makeRealHands } from './realhands.js?v=15';
+import { makeSound } from './sound.js?v=15';
+import { makeSparks } from './sparks.js?v=15';
+import { makeWatch } from './watch.js?v=15';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=15';
+import { SUN, makeWorld } from './world.js?v=15';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -38,7 +41,9 @@ head.position.set(0, 1.7, 0);
 player.add(head);
 scene.add(player);
 
-const weapons = makeWeapons(scene, player, BASEPLATE_SIZE);
+const sound = makeSound(head);
+const sparks = makeSparks(scene);
+const weapons = makeWeapons(scene, player, BASEPLATE_SIZE, runsInto);
 const grips = [0, 1].map((i) => {
   const grip = renderer.xr.getControllerGrip(i); // follows your controller
   player.add(grip);
@@ -131,6 +136,90 @@ const blood = makeBlood({
   sun: SUN,
   catchers: () => [me, ...crowd.people, ...crowd.bodies, ...crowd.players], // drops can land on you too
 });
+// Everything that makes blood fly also makes a sound.
+const HEARD = { cut: ['cut', 1], sever: ['cut', 0.85], stab: ['stab', 1], pull: ['stab', 0.8], through: ['stab', 0.9], smash: ['smash', 1], slit: ['cut', 1.2], cough: ['gurgle', 1] };
+const splash = blood.spray;
+blood.spray = (at, swing, outward, power, kind = 'cut') => {
+  splash(at, swing, outward, power, kind);
+  const [what, pitch] = HEARD[kind] ?? [];
+  if (what) sound.play(what, at, 0.35 + 0.65 * Math.min(power, 1.2), pitch);
+  if (kind === 'sever' || (kind === 'smash' && power > 0.95)) sound.play('crunch', at, 0.8);
+};
+
+// --- Metal on metal, and things that shake
+let lastClang = -1;
+/** Two weapons hit each other. `hard` is 0 to 1. */
+function clang(at, hard, heavy, weapon) {
+  const now = performance.now() / 1000;
+  if (now - lastClang < 0.07) return;
+  lastClang = now;
+  sound.play(heavy ? 'clang' : 'clash', at, 0.35 + 0.8 * hard, heavy ? 0.85 : 1);
+  sparks.burst(at, clangWay.set(Math.random() - 0.5, 1, Math.random() - 0.5), hard);
+  for (const { hand: grip } of weapon?.hands ?? []) buzz(grip, 0.35 + 0.65 * hard, 50 + 110 * hard);
+}
+const clangWay = new THREE.Vector3();
+
+/** You feel something heavy, more when it is close. */
+function shake(much, from) {
+  const near = Math.max(1 - from.distanceTo(headAt) / 11, 0) * much;
+  if (near > 0.05) for (const grip of grips) buzz(grip, Math.min(near * 1.1, 1), 60 + 140 * near);
+}
+
+const lineFrom = new THREE.Vector3(), lineTo = new THREE.Vector3(), swingSpeed = new THREE.Vector3(), swingWay = new THREE.Vector3();
+/** What a weapon in your hands runs into: enemies, the axes of the Minotaur, and the weapons of other players. See `lean` in weapons.js. */
+function runsInto(weapon, a, b, fat, list, line) {
+  const met = (name) => ((weapon.met ??= {})[`${line} ${name}`] ??= { side: 0, seen: 0, since: 0 });
+  const { path } = weapon;
+  path.speedAt(path.to, swingSpeed);
+  const quick = swingSpeed.length();
+  swingWay.subVectors(path.to, path.from).normalize();
+  const thrusts = quick > 0.25 && swingSpeed.dot(weapon.point === path ? swingWay : swingWay.subVectors(weapon.point.to, weapon.point.from).normalize()) > quick * 0.55;
+  const cuts = !weapon.blunt && ((quick > 1.2 && edgeFirst(path, weapon, swingSpeed, EDGE_TURNED)) || weapon.throttle > 0.4);
+  for (const one of [...crowd.people, ...crowd.players, ...crowd.bodies]) one.contacts(a, b, fat, list, met);
+  if (thrusts || cuts) for (let i = list.length - 1; i >= 0; i--) if (!list[i].metal && (thrusts || offLine(list[i].at, path.from, path.to) < 0.34)) list.splice(i, 1); // it goes in, but its handle doesn't
+  for (const other of online.others.values()) {
+    const theirs = other.weapon;
+    if (!theirs || theirs.leaving) continue;
+    theirs.line(lineFrom, lineTo);
+    const hit = crossing(a, b, lineFrom, lineTo, fat + 0.018, met(other.id));
+    if (hit) list.push({ ...hit, hard: 1, metal: true, speed: theirs.path.speedAt(theirs.path.to, new THREE.Vector3()) });
+  }
+  for (const contact of list) if (contact.metal) contact.push = (into) => { if (into > 0.7) clang(contact.at, Math.min(into / 7, 1), weapon.mass > 1.7 || quick > 9, weapon); };
+  else if (contact.haft && !(weapon.knocks > 0) && offLine(contact.at, path.from, path.to) > 0.13) { // not with the end that is meant for it
+    const { push } = contact;
+    contact.push = (into, seconds) => {
+      push(into, seconds);
+      if (into < 2.4 || weapon.knocks > 0) return;
+      const power = Math.min(into * (0.5 + 0.35 * Math.sqrt(weapon.mass)) / 9, 0.8);
+      contact.haft(power);
+      weapon.knocks = 0.4;
+      for (const { hand: grip } of weapon.hands) buzz(grip, 0.3 + 0.6 * power, 80);
+    };
+  }
+}
+
+/** How far `at` is from the line a-b. */
+function offLine(at, a, b) {
+  c1.subVectors(b, a);
+  return c2.subVectors(at, a).addScaledVector(c1, -THREE.MathUtils.clamp(c2.dot(c1) / Math.max(c1.lengthSq(), 1e-8), 0, 1)).length();
+}
+
+const c1 = new THREE.Vector3(), c2 = new THREE.Vector3(), c3 = new THREE.Vector3();
+/** The weapons you hold up in front of a boss: how much they can stop depends on how heavy they are, and on two hands. */
+const guards = [];
+function yourGuards() {
+  guards.length = 0;
+  for (const weapon of weapons.all) {
+    if (!weapon.hands.length || weapon.leaving || weapon.stuck) continue;
+    const guard = (weapon.guard ??= { from: new THREE.Vector3(), to: new THREE.Vector3(), strength: 0, weapon });
+    weapon.line(guard.from, guard.to);
+    const quick = weapon.path.speedAt(weapon.path.to, swingSpeed).length();
+    guard.strength = (weapon.hands.length > 1 ? 1.12 : 0.66) * (0.55 + 0.35 * Math.sqrt(weapon.mass)) + (quick > 2.5 ? 0.22 : 0); // hitting back at the right moment helps
+    guards.push(guard);
+  }
+  return guards;
+}
+
 const crowd = makeCrowd({
   scene,
   renderer,
@@ -138,15 +227,28 @@ const crowd = makeCrowd({
   floorSize: BASEPLATE_SIZE,
   you: me,
   hitPlayer: hitYou,
-  targets: () => online.targets(headAt, hitYou),
+  sound,
+  effects: {
+    drop: (at, speed) => weapons.lay('minoaxe', at, speed),
+    dust: sparks.dust, shake,
+    clash(at, hard, guard, speed) {
+      clang(at, hard, true, guard.weapon);
+      guard.weapon?.knock(speed);
+      guard.blocked?.(at);
+    },
+  },
+  targets: () => online.targets(headAt, hitYou, yourGuards),
   most: (n) => online.room(n),
   came: (enemy) => online.came(enemy),
   sinks: (enemy) => online.sinks(enemy),
   goes: (enemy) => online.goes(enemy),
 });
 
-/** Something hits you. `zone` is where, and `from` where it came from. */
-function hitYou(damage, zone, from) {
+const thrown = new THREE.Vector3();     // how fast a really hard hit throws you back
+
+/** Something hits you. `zone` is where, `from` where it came from, and `throws` how hard it throws you back. */
+function hitYou(damage, zone, from, throws = 0) {
+  if (throws > 0) thrown.set(headAt.x - from.x, 0, headAt.z - from.z).setLength(Math.min(throws, 7));
   const onHead = /head|chin|jaw/.test(zone);
   // which side it came from: a hook lands on the side of your head
   hitFrom.copy(from).setY(headAt.y - (onHead ? 0 : 0.6));
@@ -167,6 +269,8 @@ const health = makeHealth(head, () => {
 const online = makeOnline({
   scene, head, player, me, grips, weapons, crowd, health,
   struck: hitYou,
+  blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
+  noise: (...what) => sound.play(...what),
   say: (text) => watch.say(text),
   changed: () => watch.change(2, online.items()),
   /** Puts you somewhere else, looking at a place. */
@@ -189,17 +293,17 @@ const online = makeOnline({
 // --- Your watch: choose a weapon, or who you want to fight
 const gripOf = (side) => grips.find((grip) => grip.userData.side === side);
 const share = (key) => { // how much of something he has, compared to the others
-  const all = PEOPLE.map((person) => person[key]);
+  const all = EVERYONE.filter((person) => !person.boss).map((person) => person[key]);
   const least = Math.min(...all), most = Math.max(...all);
-  return (person) => 0.15 + 0.85 * (person[key] - least) / (most - least);
+  return (person) => (person.boss ? (key === 'speed' ? 0.55 : 1) : 0.15 + 0.85 * (person[key] - least) / (most - least));
 };
 const healthOf = share('health'), speedOf = share('speed'), powerOf = share('power');
 const watch = makeWatch({
   scene, me, head,
   buzz: (side, strength, milliseconds) => buzz(gripOf(side), strength, milliseconds),
   pages: [
-    { title: 'Weapons', sheet: './textures/arms.webp', across: 3, cell: [384, 128], items: Object.entries(KINDS).map(([key, { name, note }]) => ({ key, name, note })) },
-    { title: 'Enemies', sheet: './textures/people.webp', across: 5, cell: [160, 160], items: PEOPLE.map((person) => ({ person, name: person.name, bars: [['health', healthOf(person)], ['speed', speedOf(person)], ['power', powerOf(person)]] })) },
+    { title: 'Weapons', sheet: './textures/arms.webp', across: 3, cell: [384, 128], items: Object.entries(KINDS).filter(([, kind]) => !kind.hidden).map(([key, { name, note }]) => ({ key, name, note })) },
+    { title: 'Enemies', sheet: './textures/people.webp', across: 5, cell: [160, 160], items: EVERYONE.map((person) => ({ person, name: person.name, bars: [['health', healthOf(person)], ['speed', speedOf(person)], ['power', powerOf(person)]] })) },
     { title: 'Online', most: 14, items: online.items() },
   ],
   now: () => weapons.current?.title ?? 'fists',
@@ -232,7 +336,8 @@ function pickWeapon({ key, name }) {
 }
 
 function pickEnemy({ person, name }) {
-  return crowd.pick(person) ? `${name} is coming` : `${{ 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six' }[online.room(6)]} at once is the most`;
+  if (person.boss && crowd.people.some((one) => one.person.boss)) return 'He is already here!';
+  return crowd.pick(person) ? person.boss ? 'The Minotaur is coming!' : `${name} is coming` : `${{ 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six' }[online.room(6)]} at once is the most`;
 }
 
 /** Tries one of your attacks on everyone who can be hit, and returns how hard it landed. */
@@ -244,6 +349,7 @@ function attack(tryOn) {
   return 0;
 }
 
+const touched = [], looking_ = new THREE.Vector3();
 function fight(seconds) {
   head.getWorldPosition(headAt);
 
@@ -253,7 +359,7 @@ function fight(seconds) {
       for (const { hand: grip } of weapon.hands) if (weapon.throttle > 0.3) buzz(grip, 0.25 + 0.2 * weapon.throttle, 30);
     }
     if (weapon.stuck) { // it is in him: he moves with your hand
-      weapon.stuck.update(seconds, weapon.point);
+      weapon.stuck.update(seconds, weapon.stuck.chop ? weapon.bite : weapon.point);
       weapon.dripping = 6;
       for (const { hand: grip } of weapon.hands) if (Math.random() < seconds * 9) buzz(grip, 0.25, 40);
     } else if (weapon.dangerous && weapon.cooling <= 0) {
@@ -289,7 +395,38 @@ function fight(seconds) {
     }
   }
 
+  // a fast swing makes the air hiss, and a chainsaw makes a lot of noise
+  for (const weapon of weapons.all) {
+    if (weapon.saw) (weapon.engine ??= sound.engine()).set(weapon.leaving || weapon.finished ? 0 : weapon.throttle, weapon.object.getWorldPosition(dropAt), weapon.stuck || weapon.cooling > 0 ? 1 : 0);
+    const quick = weapon.hands.length ? weapon.path.speedAt(weapon.path.to, bladeSpeed).length() : 0;
+    if (quick > 5.5 && weapon.swished > 0.32) { weapon.swished = 0; sound.play('swish', weapon.path.to, Math.min((quick - 3) / 9, 1), weapon.mass > 3 ? 0.7 : 1.1); }
+  }
+
+  // your foot
+  const foot = me.kicking;
+  if (foot) {
+    for (const target of [...crowd.players, ...crowd.people, ...crowd.bodies]) {
+      if (foot.met.has(target)) continue;
+      const power = target.kickWith(foot.path);
+      if (!power) continue;
+      foot.met.add(target);
+      for (const grip of grips) buzz(grip, 0.4 + 0.5 * power, 90);
+      if (target.isUp) thrown.addScaledVector(looking_.set(headAt.x - target.object.position.x, 0, headAt.z - target.object.position.z).normalize(), 0.7 * power);
+    }
+  }
+
   for (const hand of hands) {
+    // an open hand pushes them away
+    if (hand.grip.visible && !hand.weapon && !hand.grip.userData.holding) {
+      for (const one of [...crowd.people, ...crowd.bodies]) {
+        touched.length = 0;
+        one.contacts(hand.path.to, looking_.copy(hand.path.to).setY(hand.path.to.y + 0.01), 0.04, touched);
+        touched.sort((x, y) => y.deep - x.deep);
+        if (!touched[0] || touched[0].metal || hand.isFist) continue;
+        const push = -hand.path.speedAt(hand.path.to, bladeSpeed).dot(touched[0].out);
+        if (push > 2.2 && push < 12 && !((hand.grip.userData.gamepad?.buttons[1]?.value ?? 0) > 0.25)) one.shove(touched[0].bone, touched[0].out, push * 1.7, seconds); // only a real push, not when you reach out to grab him
+      }
+    }
     // holding something that bleeds makes your hand red
     if (hand.grip.userData.holding && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
     if (!hand.isFist || hand.cooling > 0) continue;
@@ -318,7 +455,7 @@ function readStick(hand) {
     const axes = source.gamepad?.axes;
     if (source.handedness !== hand || !axes) continue;
     const [x, y] = axes.length >= 4 ? [axes[2], axes[3]] : [axes[0] ?? 0, axes[1] ?? 0];
-    return { x, y, trigger: source.gamepad.buttons[0]?.value > 0.5, button: !!source.gamepad.buttons[4]?.pressed };
+    return { x, y, trigger: source.gamepad.buttons[0]?.value > 0.5, button: !!source.gamepad.buttons[4]?.pressed, click: !!source.gamepad.buttons[3]?.pressed };
   }
   return { x: 0, y: 0, trigger: false, button: false };
 }
@@ -328,6 +465,14 @@ let turning = 0;
 
 /** A small push of the stick is slow and precise, all the way is full speed. */
 const soften = (amount) => Math.sign(amount) * (Math.max(Math.abs(amount) - STICK_DEAD_ZONE, 0) / (1 - STICK_DEAD_ZONE)) ** 1.4;
+
+let clicked = false;
+/** Press the right thumbstick in to kick. */
+function kick() {
+  const now = !!readStick('right').click;
+  if (now && !clicked && !health.knockedOut && me.kick()) sound.play('swish', headAt, 0.7, 0.8);
+  clicked = now;
+}
 
 function walk(seconds) {
   const stick = readStick('left');
@@ -341,20 +486,23 @@ function walk(seconds) {
   }
   // You speed up and stop smoothly, but quickly.
   pace.lerp(looking, 1 - Math.exp(-seconds * (looking.lengthSq() >= pace.lengthSq() ? SPEED_UP : SLOW_DOWN)));
-  if (looking.lengthSq() === 0 && pace.lengthSq() < 0.0004) return void pace.set(0, 0, 0);
+  thrown.multiplyScalar(Math.exp(-seconds * 4.5));
+  if (thrown.lengthSq() < 0.01) thrown.set(0, 0, 0);
+  if (looking.lengthSq() === 0 && pace.lengthSq() < 0.0004) pace.set(0, 0, 0);
+  if (pace.lengthSq() + thrown.lengthSq() === 0) return;
 
   // Don't walk through the table, and don't walk off the edge of the baseplate.
   const limit = BASEPLATE_SIZE / 2 - EDGE_DISTANCE;
   head.getWorldPosition(headPosition);
-  const steps = Math.ceil(pace.length() * seconds / 0.1); // small steps, so you can't run through the table
+  const steps = Math.ceil((pace.length() + thrown.length()) * seconds / 0.1); // small steps, so you can't run through the table
   for (let i = 0; i < steps; i++) {
     for (const axis of ['x', 'z']) {
-      const step = pace[axis] * seconds / steps;
+      const step = (pace[axis] + thrown[axis]) * seconds / steps;
       const next = headPosition[axis] + step;
       if (Math.abs(next) < limit || Math.abs(next) < Math.abs(headPosition[axis])) {
         player.position[axis] += step;
         headPosition[axis] = next;
-      } else pace[axis] = 0;
+      } else pace[axis] = thrown[axis] = 0;
     }
     if (keepOffTable(headPosition, player.position, TABLE_GAP)) {
       player.updateMatrixWorld(true);
@@ -398,6 +546,7 @@ renderer.setAnimationLoop((time) => {
     realHands.update(seconds);
     turnAround(seconds);
     walk(seconds);
+    kick();
     player.updateMatrixWorld(true);
   }
   holdOn(time / 1000);
@@ -407,6 +556,8 @@ renderer.setAnimationLoop((time) => {
   watch.update(seconds, renderer.xr.isPresenting, realHands.wheel() ?? readStick('right'), readStick('left').button);
   fight(seconds);
   blood.update(seconds);
+  sparks.update(seconds, headAt);
+  sound.update();
   renderer.render(scene, head);
 });
 
@@ -456,6 +607,7 @@ micButton.addEventListener('click', turnOnMic);
 
 enter.addEventListener('click', async () => {
   enter.disabled = true;
+  sound.start();
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     session.addEventListener('end', () => {

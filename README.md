@@ -1,6 +1,6 @@
 # VR Baseplate
 
-A small VR game that runs in a headset's web browser: choose from 15 different enemies and 22 weapons, or fight with your fists. You can grab enemies anywhere and take body parts off.
+A small VR game that runs in a headset's web browser: choose from 15 different enemies, a Minotaur boss and 22 weapons, or fight with your fists and feet. You can grab enemies anywhere and take body parts off.
 
 **It has a lot of realistic blood and gore, so it is not for young children.**
 
@@ -34,6 +34,16 @@ Open that link in your headset's browser and press **Enter VR**.
   - Turn: do the same with your right hand, and pull it to the side.
   - Watch: turn the wheel with your finger, or pinch with your right hand and pull it up or down. A short pinch picks.
   - Keep your hands where the headset can see them. Very quick swings are harder for it to follow than with controllers.
+- **The Minotaur:** a boss, last on the enemy page of your watch. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
+  - Dodge, or hold your weapon in the way of his axe. A heavy weapon in two hands stops it. A light one in one hand only takes some of the force out of it.
+  - Good blocks and hard hits cost him his balance. While he reels, his head comes down and everything hurts him more.
+  - Below about half of his health he gets angry and faster. One stab in the heart is not enough for him, and his head only comes off when he is nearly finished.
+  - He drops his axes when he dies, or when you cut off his hand. You can pick them up.
+- **Kick:** press the right thumbstick in. You kick as high as you look: at his legs to trip him, at his body to send him back, or at his head. Kick him again while he stumbles and he falls. A kick in his face while he lies there knocks him out for a while.
+- **Weapons are solid:** they stop at a body and clash with the Minotaur's axes and with the weapons of other players, with sparks. A blade only cuts when its edge goes first. Your wrist helps a bit in a quick swing, but the back of a katana only smacks. An open hand can push enemies away.
+- **Axes** can get stuck in him. Pull hard to get them out. A slow pull drags him along.
+- **Deadly places:** a stab in the brain kills at once, a stab in the heart within a few seconds. Hits on the head count about double, hits on arms and legs about half.
+- **Choking:** grab him by the throat and hold on. He grabs at his neck, passes out after about 5 seconds, and dies if you don't let go.
 - **Fight:** swing, stab, smash or punch. Step back to dodge their punches. If you get knocked out, you wake up and carry on.
 - **Stabbing:** push the point of any weapon into him, anywhere, also slowly. Blunt weapons go in too, if you push harder. It stays in, so he moves along with your hand. Pull it out fast and he bleeds a lot more, or pull it hard to the side to tear it out. You can also let go and leave it in him, or throw it. There are 84 different wound models, and every weapon makes its own kind.
 - **Heads:** a good swing with a sharp weapon at his neck takes his head off, also when his hands are in the way. A hard swing goes on through everything it meets.
@@ -48,13 +58,19 @@ Open that link in your headset's browser and press **Enter VR**.
 
 Checked in Meta's headset emulator as a Quest 2 and a Quest 3.
 
-Settings are at the top of each file: `game.js` (your speed and turning), `weapons.js` (how heavy each weapon is and how hard it hits), `gashes.js` (the wounds), `online.js` (what you share with other players), `net.js` (how headsets find each other), `watch.js`, `realhands.js` (how you walk and grab with your own hands), `getup.js` (how they get up and sink to their knees), `people.js` (each enemy's health, speed and power), `enemy.js` (how they fight, how tough each body part is and how fast it bleeds), `blood.js` (how much blood each hit gives), `me.js` (your own body), `crowd.js` (how many can come at once) and `health.js` (yours). `world.js` is the sky, sunlight and ground. If the headset can't keep up, the game makes the shadows simpler by itself. There is nothing to build. The 3D library is [three.js](https://threejs.org) (MIT licence, in `lib/`).
+Settings are at the top of each file: `game.js` (your speed and turning), `weapons.js` (how heavy each weapon is and how hard it hits), `gashes.js` (the wounds), `online.js` (what you share with other players), `net.js` (how headsets find each other), `watch.js`, `realhands.js` (how you walk and grab with your own hands), `getup.js` (how they get up and sink to their knees), `people.js` (each enemy's health, speed and power), `enemy.js` (how they fight, how tough each body part is and how fast it bleeds), `blood.js` (how much blood each hit gives), `me.js` (your own body), `crowd.js` (how many can come at once), `minotaur.js` (how the boss fights), `sound.js` (what you hear), `sparks.js` and `health.js` (yours). `world.js` is the sky, sunlight and ground. If the headset can't keep up, the game makes the shadows simpler by itself. There is nothing to build. The 3D library is [three.js](https://threejs.org) (MIT licence, in `lib/`).
 
 The enemies' and your own hands' bodies, skins, hair and clothes are adapted from [MakeHuman](http://www.makehumancommunity.org) assets, which are released as CC0 (public domain). None of them are real people.
 
 The weapons and the watch come from [Poly Haven](https://polyhaven.com), which gives everything away as CC0 (public domain), through the copy on [zuujis-cc0](https://github.com/zuujis-cc0). They were turned, cleaned up and made smaller for this game. Made by Ulan Cabanilla (saber, machete, mace, axe, battle axe), James Ray Cock and Ulan Cabanilla (long sword, war hammer, hatchet), Tal Swicegood (katana), Sofia Pahaoja (dagger), Dylan Guzman (sledgehammer), Alexander Otterbeck (crowbar), Enrique Martín (baseball bat), Dennis Halbeck (pickaxe), Blemonade (shovel) and Adrian C (watch).
 
 The newer weapons come from [OpenGameArt](https://opengameart.org), also through zuujis-cc0, and are CC0 (public domain) too: the chainsaw by loafbrr_1, the morning star by Lucian Pavel, the spear by nisu, the scythe by Teh_Bucket, the giant hammer by laleksic, the spiked ball of the chain mace by yd, and the brain by Drummyfish. The spiked bat is the baseball bat with nails added. The wounds, the raw flesh and the chain were made for this game.
+
+The Minotaur and his axes were made for this game too. His body started as a MakeHuman body.
+
+The sounds are CC0 (public domain) recordings from [OpenGameArt](https://opengameart.org), through zuujis-cc0, cut and mixed for this game: by StarNinjas, MedicineStorm, Zane Little Music, qubodup, artisticdude, rubberduck, thebardofblasphemy, pauliuw, mikeask, trazzz123, hc, TinyWorlds, EZduzziteh and Aharabada.
+
+How the fighting works was inspired by VR sword fighting games such as Blade & Sorcery. This game has nothing to do with their makers, and uses none of their code, models or sounds.
 
 ## How playing online works
 
