@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=13';
-import { makePersonLookReal, patch } from './looks.js?v=13';
-import { handFrame } from './realhands.js?v=13';
-import { flightHits, frame, middleOf } from './reach.js?v=13';
-import { Soak } from './soak.js?v=13';
+import { makeWounds } from './blood.js?v=14';
+import { makePersonLookReal, patch } from './looks.js?v=14';
+import { handFrame } from './realhands.js?v=14';
+import { JOINTS } from './body.js?v=14';
+import { flightHits, frame, middleOf } from './reach.js?v=14';
+import { Soak } from './soak.js?v=14';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.
@@ -451,6 +452,22 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
         found.long = wrist.distanceTo(middle);
         return found;
       })());
+    },
+    /** Where your joints are, three numbers for each, in the same order as those of an enemy. This is how others see you. */
+    joints(target) {
+      JOINTS.forEach(([name, bone], i) => {
+        if (name === 'top') v1.copy(home.head).setY(home.head.y + 0.19).applyMatrix4(m1.multiplyMatrices(bones.head.matrixWorld, restInverse.head));
+        else place(bone, v1);
+        v1.toArray(target, i * 3);
+      });
+    },
+    /** How far your head has turned from the rest pose. */
+    headTurn: (target) => target.copy(eyesTurn).multiply(q4.setFromAxisAngle(UP, Math.PI)),
+    /** Somebody hit you: your own clothes and skin get bloody there. Everything is in the rest pose. */
+    wounded(bone, from, to, out, reach, quick, streams) {
+      if (!ready || !bones[bone]) return;
+      soak.soakFrom(bone, from, to, out, THREE.MathUtils.clamp(reach, 0.06, 0.3), quick);
+      for (let i = 0; i < Math.min(streams, 5); i++) soak.stream(v1.copy(from).lerp(to, Math.random()).clone(), out, 0.004, 0.1 + Math.random() * 0.4);
     },
     /** You were moved without walking, so your legs don't have to follow. */
     jump() { started = false; for (const side of sides) side.foot.ready = false; },

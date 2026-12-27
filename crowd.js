@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=13';
-import { makeEnemy } from './enemy.js?v=13';
-import { PEOPLE } from './people.js?v=13';
+import { countModels } from './gashes.js?v=14';
+import { makeEnemy } from './enemy.js?v=14';
+import { PEOPLE } from './people.js?v=14';
 
 // Everyone you fight. Nobody comes by himself: you pick them on your watch. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -11,7 +11,29 @@ const PICKED_FROM = 4.5;      // how far away somebody you picked appears
 const MOST = 6;               // how many can be alive at once, so the headset can keep up
 const APART = 0.75;           // they don't stand closer together than this
 
-export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer }) {
+const NORMAL_HEIGHT = 1.86;
+
+/** Makes a loaded person bigger or smaller, with everything that belongs to him. */
+function resize(gltf, by) {
+  if (Math.abs(by - 1) < 0.002) return gltf;
+  const done = new Set();
+  const once = (thing, work) => { if (thing && !done.has(thing)) { done.add(thing); work(thing); } };
+  const grow = (places) => { for (let i = 0; i < places.count; i++) places.setXYZ(i, places.getX(i) * by, places.getY(i) * by, places.getZ(i) * by); };
+  gltf.scene.traverse((part) => {
+    if (part !== gltf.scene) part.position.multiplyScalar(by);
+    if (!part.isMesh) return;
+    once(part.geometry, (shape) => { once(shape.attributes.position, grow); for (const morph of shape.morphAttributes.position ?? []) once(morph, grow); });
+    once(part.skeleton, ({ boneInverses }) => { for (const inverse of boneInverses) once(inverse, (m) => { for (const i of [12, 13, 14]) m.elements[i] *= by; }); });
+  });
+  for (const clip of gltf.animations) for (const track of clip.tracks) if (track.name.endsWith('.position')) once(track.values, (values) => { for (let i = 0; i < values.length; i++) values[i] *= by; });
+  return gltf;
+}
+
+/**
+ * `targets()` tells who the enemies can go after: [{ at, zone, hit }]. `most(n)` can lower how many there may be at once,
+ * and `came`, `sinks` and `goes` are called with your own enemies, so other players hear about them.
+ */
+export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, targets = null, most = (n) => n, came = null, sinks = null, goes = null }) {
   const loader = new GLTFLoader();
   countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
@@ -19,6 +41,8 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
   const bodies = [];          // the ones that are lying on the floor
   const pictures = [];        // pictures that still have to go to the graphics chip, one per frame so nothing stutters
   const people = [];          // everyone who is alive
+  const players = [];         // the other players, when you play together
+  const broken = [];          // something went wrong with these
   const coming = [];          // the ones you picked that are still loading: { person, gltf }
   let guest = null;           // the one who stands next to the menu. During the game he is hidden, so everything he needs stays ready
   let kills = 0;
@@ -33,8 +57,13 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
     return gltf;
   }
 
-  function bring({ person, gltf }, playerAt, angle, distance) {
-    const enemy = makeEnemy({ person, gltf, gore, scene, renderer, blood, floorSize, you, hitPlayer });
+  function make({ person, gltf, size, player = false }) {
+    const own = person.height / NORMAL_HEIGHT;
+    return makeEnemy({ person, gltf: resize(gltf, (size ?? own) / own), size: size ?? own, player, gore, scene, renderer, blood, floorSize, you, hitPlayer });
+  }
+
+  function bring(one, playerAt, angle, distance) {
+    const enemy = make(one);
     enemy.appear(playerAt, angle, distance);
     return enemy;
   }
@@ -50,8 +79,8 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
         if (gap >= APART) continue;
         if (gap < 0.01) look.set(1, 0, 0);
         look.setLength((APART - gap) * 0.5);
-        if (!one.held) one.object.position.sub(look);
-        if (!other.held) other.object.position.add(look);
+        if (!one.held && !one.puppet) one.object.position.sub(look);
+        if (!other.held && !other.puppet) other.object.position.add(look);
       }
     }
   }
@@ -67,12 +96,14 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
     get enemy() { return people[0] ?? null; },
     get guest() { return guest; },
     get bodies() { return bodies; },
+    get players() { return players; },
+    blood,
     get kills() { return kills; },
     get gore() { return gore; },
     get coming() { return coming.length; },
     /** Somebody you picked comes, right in front of you. Returns false if there are too many already. */
     pick(person) {
-      if (people.length + coming.length >= MOST) return false;
+      if (people.length + coming.filter((one) => !one.player).length >= most(MOST)) return false;
       const one = { person, gltf: null };
       coming.push(one);
       load(person).then((gltf) => { if (coming.includes(one)) one.gltf = lineUp(gltf); }, (error) => {
@@ -80,6 +111,20 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
         if (coming.includes(one)) coming.splice(coming.indexOf(one), 1);
       });
       return true;
+    },
+    /** Loads somebody who belongs to another player, or who is one. `ready(enemy)` is called when he is there. */
+    fetch(person, size, player, ready) {
+      const one = { person, size, player, ready, gltf: null };
+      coming.push(one);
+      load(person).then((gltf) => { if (coming.includes(one)) one.gltf = lineUp(gltf); }, (error) => {
+        console.warn('Somebody could not be loaded.', error);
+        if (coming.includes(one)) coming.splice(coming.indexOf(one), 1);
+      });
+    },
+    /** Takes somebody away at once. */
+    dismiss(enemy) {
+      for (const list of [people, bodies, players]) if (list.includes(enemy)) list.splice(list.indexOf(enemy), 1);
+      enemy.remove();
     },
     /** The spot on an enemy, a body or a loose body part that is nearest to a point, or null. */
     near(at, reach) {
@@ -93,7 +138,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
     /** Everyone goes away. This is how the game starts. */
     clear() {
       coming.length = pictures.length = 0;
-      for (const one of [...people.splice(0), ...bodies.splice(0)]) one.remove();
+      for (const one of [...people.splice(0), ...bodies.splice(0), ...players.splice(0)]) { goes?.(one); one.remove(); }
       spot = null;
       guest?.hide(true);
     },
@@ -116,10 +161,10 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
     stepBack(head) {
       head.getWorldPosition(look);
       const at = look.clone();
-      people.forEach((one, i) => { if (one.state !== 'dead') one.appear(at, headAngle(head) + 0.35 * i, STEPS_BACK); });
+      people.forEach((one, i) => { if (one.state !== 'dead' && !one.puppet) one.appear(at, headAngle(head) + 0.35 * i, STEPS_BACK); });
     },
     /** Stops you from walking through them. */
-    keepOut(headAt, position) { for (const one of people) one.keepOut(headAt, position); },
+    keepOut(headAt, position) { for (const one of [...people, ...players]) one.keepOut(headAt, position); },
     update(seconds, head, headAt, active) {
       if (pictures.length) renderer.initTexture(pictures.shift());
 
@@ -130,31 +175,66 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer })
       }
       if (spot) guest?.update(seconds, headAt, false);
       for (const one of [...coming]) {
-        if (!one.gltf || !gore || pictures.length || !active) continue; // first everything about him goes to the graphics chip
+        if (!one.gltf || !gore || pictures.length || (!active && !one.ready)) continue; // first everything about him goes to the graphics chip
         coming.splice(coming.indexOf(one), 1);
+        if (one.ready) { one.ready(make(one)); break; }                          // one at a time, so nothing stutters
         const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), PICKED_FROM);
         enemy.wait(0.8);
         people.push(enemy);
+        came?.(enemy);
       }
-      for (const one of people) one.update(seconds, headAt, active);
+      const all = targets?.() ?? null;
+      for (const one of people) {
+        const goal = all ? nearestOf(all, one.object.position, one.goal) : null; // he goes after whoever is nearest
+        if (goal && goal !== one.goal) { one.goal = goal; one.aim(goal); }
+        move(one, seconds, goal?.at ?? headAt, all ? !!goal && (active || goal.at !== headAt) : active);
+      }
+      for (const one of players) move(one, seconds, headAt, active);
+      for (const one of broken.splice(0)) { goes?.(one); this.dismiss(one); }
       keepApart();
 
       for (const one of people.filter((each) => each.state === 'dead')) {
         kills += 1;
         people.splice(people.indexOf(one), 1);
         bodies.push(one);
-        if (bodies.length > 1) bodies[0].sink(); // never more than one body on the floor for long
+        const own = bodies.filter((each) => !each.puppet && !each.sinking);
+        if (own.length > 1) sink(own[0]); // never more than one body on the floor for long
       }
       for (const body of [...bodies]) {
-        body.update(seconds, headAt, false);
-        if (body.deadFor > BODY_STAYS) body.sink();
+        move(body, seconds, headAt, false);
+        if (body.deadFor > BODY_STAYS && !body.puppet) sink(body);
         if (body.sunk) {
+          goes?.(body);
           body.remove();
           bodies.splice(bodies.indexOf(body), 1);
         }
       }
     },
   };
+
+  /** Moves somebody on. If something is really wrong with him, only he disappears, and the game goes on. */
+  function move(one, ...how) {
+    try { one.update(...how); } catch (error) {
+      console.error('He is broken, so he goes away.', error);
+      broken.push(one);
+    }
+  }
+
+  function sink(body) {
+    const before = body.sinking;
+    body.sink();
+    if (body.sinking && !before) sinks?.(body);
+  }
+
+  /** Who is nearest to him. He only changes his mind when somebody else is clearly nearer. */
+  function nearestOf(all, at, last) {
+    let best = null, least = Infinity;
+    for (const one of all) {
+      const far = Math.hypot(one.at.x - at.x, one.at.z - at.z) - (one === last ? 0.6 : 0);
+      if (far < least) { least = far; best = one; }
+    }
+    return best;
+  }
 
   /** The direction you are looking in, as an angle on the floor. */
   function headAngle(head) {

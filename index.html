@@ -16,15 +16,19 @@
   button:hover { background: #2a4259; }
   button:focus-visible { outline: 4px solid #fff; outline-offset: 4px; }
   button:disabled { background: #5f7385; cursor: default; }
+  #mic { min-height: 52px; padding: 0 26px; font-size: 18px; font-weight: 600; background: #ffffffd9; color: #14202b; border: 2px solid #14202b; }
+  #mic:hover { background: #fff; }
+  #mic:disabled { background: #dfeccb; }
 </style>
 </head>
 <body>
 <main id="menu">
   <h1>VR Baseplate</h1>
   <button id="enter" disabled>Checking for VR…</button>
-  <p id="help">Look at the watch on your left wrist (or press X) to choose a weapon or an enemy: right stick turns the wheel, right trigger picks. Left stick walks, right stick turns you, left trigger runs. Squeeze the grip button to grab.<br><b>Without controllers:</b> put them down and use your own hands. Make a fist to grab. Pinch with your left hand and pull to walk, with your right hand to turn. Pinch to pick on your watch.</p>
+  <button id="mic">Turn on microphone (to talk to other players)</button>
+  <p id="help">Look at the watch on your left wrist (or press X) to choose a weapon or an enemy, or to play online with a code or in a public room: right stick turns the wheel, left and right changes the page, right trigger picks. Left stick walks, right stick turns you, left trigger runs. Squeeze the grip button to grab.<br><b>Without controllers:</b> put them down and use your own hands. Make a fist to grab. Pinch with your left hand and pull to walk, with your right hand to turn. Pinch to pick on your watch.</p>
 </main>
 <script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
-<script type="module" src="./game.js?v=13"></script>
+<script type="module" src="./game.js?v=14"></script>
 </body>
 </html>

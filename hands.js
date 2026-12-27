@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makePath } from './weapons.js?v=13';
+import { makePath } from './weapons.js?v=14';
 
 // What your hands do: whether they are a fist, and how fast they move. How they look is in me.js.
 const KNUCKLES = new THREE.Vector3(-0.012, -0.026, -0.002);  // the front of the fist, in the left hand (the right one is mirrored)

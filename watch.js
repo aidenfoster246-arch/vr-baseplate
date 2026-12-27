@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 
-// The watch on your left wrist. Look at it and a scroll wheel appears above it, with all the weapons on one page and all the
-// enemies on the other. Turn it with the right thumbstick or with your right hand, and pick with the right trigger, or by pinching.
+// The watch on your left wrist. Look at it and a scroll wheel appears above it, with a page for the weapons, one for the enemies
+// and one to play online. Turn it with the right thumbstick or with your right hand, and pick with the right trigger, or by pinching.
 // Everything is in metres and seconds.
 const TALL = 0.036;            // one item on the wheel
 const WIDE = 0.150;
@@ -105,6 +105,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
   let held = true;             // the trigger has to be let go before it can pick something
   let pushing = 0, waiting = 0, sideways = false, button = false, touching = null, still = 0;
 
+  const tab = 500 / pages.length;
   const drawTop = () => {
     const { pen } = top;
     pen.fillStyle = DARK;
@@ -113,12 +114,12 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
       const on = i === page;
       pen.fillStyle = on ? LIGHT : PLATE;
       pen.beginPath();
-      pen.roundRect(8 + i * 250, 10, 246, 72, 12);
+      pen.roundRect(8 + i * tab, 10, tab - 5, 72, 12);
       pen.fill();
       pen.fillStyle = on ? DARK : SOFT;
       pen.textAlign = 'center';
-      pen.font = `700 38px ${FONT}`;
-      pen.fillText(title, 131 + i * 250, 59);
+      pen.font = `700 ${fit(pen, title, tab - 22, 38, 700)}px ${FONT}`;
+      pen.fillText(title, 6 + (i + 0.5) * tab, 58);
     });
     top.texture.needsUpdate = true;
   };
@@ -195,7 +196,7 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
     finger.set(0, 0.02, 0).applyMatrix4(tip.matrixWorld);
     board.worldToLocal(finger);
     const wheel = wheels[page];
-    if (Math.abs(finger.y - 0.1) < 0.018 && Math.abs(finger.z + 0.03) < 0.02 && Math.abs(finger.x) < WIDE / 2) turnPage(finger.x < 0 ? 0 : 1);
+    if (Math.abs(finger.y - 0.1) < 0.018 && Math.abs(finger.z + 0.03) < 0.02 && Math.abs(finger.x) < WIDE / 2) turnPage(Math.floor((finger.x / WIDE + 0.5) * pages.length));
     const y = finger.y, z = finger.z + wheel.radius;
     const near = Math.abs(finger.x) < WIDE / 2 + 0.02 && z > wheel.radius * 0.35 && Math.hypot(y, z) < wheel.radius + TOUCH;
     if (!near) {
@@ -220,9 +221,9 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
       wheel.at += stick.drag / TALL * 1.15;
       wheel.goal = Math.round(wheel.at);
     }
-    // sideways: the other page
+    // sideways: another page
     if (Math.abs(stick.x) > 0.65 && Math.abs(stick.x) > Math.abs(stick.y) * 1.3) {
-      if (!sideways) turnPage(stick.x < 0 ? 0 : 1);
+      if (!sideways) turnPage(page + Math.sign(stick.x));
       sideways = true;
     } else if (Math.abs(stick.x) < 0.35) sideways = false;
     // up and down: turn the wheel, faster when you push further
@@ -250,6 +251,11 @@ export function makeWatch({ scene, me, head, buzz, pages, picked, pointed, now }
     get page() { return page; },
     get message() { return message; },
     say, turnPage,
+    /** Other items on one of the pages. The wheel only goes back to the first one when it is about something else now. */
+    change(which, items) {
+      const wheel = wheels[which], same = items[0]?.key === wheel.items[0]?.key;
+      wheel.set(items, same);
+    },
     /** `stick` is the right thumbstick with its trigger, and `press` whether you press the X button. */
     update(seconds, playing, stick, press) {
       drawFace();

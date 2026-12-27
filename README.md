@@ -15,6 +15,11 @@ Open that link in your headset's browser and press **Enter VR**.
   - Right trigger picks. A weapon appears in your hand, and the one you had disappears. Pick the weapon you already hold to put it away.
   - An enemy you pick appears in front of you. Six at once is the most. Nobody comes by himself, so you decide when the next fight starts.
 - **Weapons:** long sword, katana, saber, machete, dagger, mace, war hammer, battle axe, axe, hatchet, sledgehammer, crowbar, baseball bat, pickaxe, shovel, giant hammer, morning star, spiked bat, chain mace, chainsaw, spear and scythe. A new weapon stays in your open hand until you squeeze the grip button and let go.
+- **Playing online:** the third page of the watch. Make a room and tell your friends the code, enter somebody else's code, or go into a public room. Up to six players fit in one room.
+  - You see each other's whole body, with your real head and hands. You can hit, stab and cut each other. When you die, your body stays there and you wake up somewhere else.
+  - Everybody can pick enemies, and everybody can fight, grab and cut the same ones. They go after whoever is nearest. With more players, fewer enemies fit in.
+  - To talk, press **Turn on microphone** on the start page before you enter VR. In a room with a code your voice is on, in a public room it is off until you turn it on. On the watch you can turn off all voices, or only one player's.
+  - You can't grab a living player.
 - **Weight:** every weapon has its own. A heavy one follows your hand slowly, hangs down, swings on when you stop, and hits harder. Two hands make it a lot easier.
 - **Chainsaw:** hold it and pull the trigger. It cuts whatever it touches, without swinging. With your own hands it runs as long as you hold it.
 - **Chain mace:** get the ball swinging first, then let it hit.
@@ -43,10 +48,14 @@ Open that link in your headset's browser and press **Enter VR**.
 
 Checked in Meta's headset emulator as a Quest 2 and a Quest 3.
 
-Settings are at the top of each file: `game.js` (your speed and turning), `weapons.js` (how heavy each weapon is and how hard it hits), `gashes.js` (the wounds), `watch.js`, `realhands.js` (how you walk and grab with your own hands), `getup.js` (how they get up and sink to their knees), `people.js` (each enemy's health, speed and power), `enemy.js` (how they fight, how tough each body part is and how fast it bleeds), `blood.js` (how much blood each hit gives), `me.js` (your own body), `crowd.js` (how many can come at once) and `health.js` (yours). `world.js` is the sky, sunlight and ground. If the headset can't keep up, the game makes the shadows simpler by itself. There is nothing to build. The 3D library is [three.js](https://threejs.org) (MIT licence, in `lib/`).
+Settings are at the top of each file: `game.js` (your speed and turning), `weapons.js` (how heavy each weapon is and how hard it hits), `gashes.js` (the wounds), `online.js` (what you share with other players), `net.js` (how headsets find each other), `watch.js`, `realhands.js` (how you walk and grab with your own hands), `getup.js` (how they get up and sink to their knees), `people.js` (each enemy's health, speed and power), `enemy.js` (how they fight, how tough each body part is and how fast it bleeds), `blood.js` (how much blood each hit gives), `me.js` (your own body), `crowd.js` (how many can come at once) and `health.js` (yours). `world.js` is the sky, sunlight and ground. If the headset can't keep up, the game makes the shadows simpler by itself. There is nothing to build. The 3D library is [three.js](https://threejs.org) (MIT licence, in `lib/`).
 
 The enemies' and your own hands' bodies, skins, hair and clothes are adapted from [MakeHuman](http://www.makehumancommunity.org) assets, which are released as CC0 (public domain). None of them are real people.
 
 The weapons and the watch come from [Poly Haven](https://polyhaven.com), which gives everything away as CC0 (public domain), through the copy on [zuujis-cc0](https://github.com/zuujis-cc0). They were turned, cleaned up and made smaller for this game. Made by Ulan Cabanilla (saber, machete, mace, axe, battle axe), James Ray Cock and Ulan Cabanilla (long sword, war hammer, hatchet), Tal Swicegood (katana), Sofia Pahaoja (dagger), Dylan Guzman (sledgehammer), Alexander Otterbeck (crowbar), Enrique Martín (baseball bat), Dennis Halbeck (pickaxe), Blemonade (shovel) and Adrian C (watch).
 
 The newer weapons come from [OpenGameArt](https://opengameart.org), also through zuujis-cc0, and are CC0 (public domain) too: the chainsaw by loafbrr_1, the morning star by Lucian Pavel, the spear by nisu, the scythe by Teh_Bucket, the giant hammer by laleksic, the spiked ball of the chain mace by yd, and the brain by Drummyfish. The spiked bat is the baseball bat with nails added. The wounds, the raw flesh and the chain were made for this game.
+
+## How playing online works
+
+There is no server that belongs to this game. The headsets find each other through the free public meeting server of [PeerJS](https://peerjs.com) (MIT license, in `lib/`). After that, movements and voices go straight from headset to headset, encrypted, or through a relay when that isn't possible. Nothing is recorded or stored by the game. A direct connection means that the other players' devices can see your internet (IP) address, so only go into public rooms if that is fine with you. Some school or company networks block this kind of connection.

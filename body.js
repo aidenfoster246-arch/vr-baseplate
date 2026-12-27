@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=13';
+import { TABLE } from './weapons.js?v=14';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;
@@ -10,7 +10,7 @@ const m1 = new THREE.Matrix4();
 const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion();
 
 /** The joints: name, bone it sits at, how thick he is there, and how heavy it is. */
-const JOINTS = [
+export const JOINTS = [
   ['pelvis', 'pelvis', 0.13, 5], ['chest', 'spine_03', 0.15, 5], ['neck', 'neck_01', 0.08, 2], ['top', 'head', 0.10, 2.2],
   ['shoulder_l', 'upperarm_l', 0.08, 2.5], ['elbow_l', 'lowerarm_l', 0.05, 1.1], ['wrist_l', 'hand_l', 0.035, 0.7], ['fingers_l', 'middle_02_l', 0.022, 0.35],
   ['shoulder_r', 'upperarm_r', 0.08, 2.5], ['elbow_r', 'lowerarm_r', 0.05, 1.1], ['wrist_r', 'hand_r', 0.035, 0.7], ['fingers_r', 'middle_02_r', 0.022, 0.35],
@@ -95,6 +95,35 @@ export class Body {
     }
     this.left = 0;
     this.still = 0;
+  }
+
+  /** Puts the joints where somebody else's headset says they are. They keep their speed, for when the physics takes over. */
+  show(values, count, seconds) {
+    this.list.forEach((p, i) => {
+      if (!p.on || i >= count) return;
+      v1.fromArray(values, i * 3);
+      p.old.copy(v1).addScaledVector(v2.subVectors(v1, p.at).clampLength(0, 6 * seconds), -STEP / seconds);
+      p.at.copy(v1);
+    });
+  }
+
+  /** Pulls what somebody holds to his hand, and the rest along with it. */
+  nudge() {
+    for (let round = 0; round < ROUNDS; round++) {
+      for (const link of this.links) if (link.on) this.solve(link);
+      for (const hold of this.holds) this.pullHold(hold);
+    }
+  }
+
+  /** Where the joints are right now, also when only the animation moves him. Three numbers for each. */
+  places(target) {
+    this.list.forEach((p, i) => {
+      if (p.end) v1.copy(p.end).applyMatrix4(this.bones[p.bone].matrixWorld);
+      else if (p.name === 'top') v1.copy(p.home).applyMatrix4(m1.multiplyMatrices(this.bones.head.matrixWorld, this.inverse('head')));
+      else v1.setFromMatrixPosition(this.bones[p.bone].matrixWorld);
+      v1.toArray(target, i * 3);
+    });
+    return this.list.length;
   }
 
   /** Gives a joint a push, in metres per second. */

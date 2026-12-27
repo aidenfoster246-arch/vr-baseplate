@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=13';
-import { makeCrowd } from './crowd.js?v=13';
-import { makeHands } from './hands.js?v=13';
-import { makeHealth } from './health.js?v=13';
-import { makeMe } from './me.js?v=13';
-import { PEOPLE } from './people.js?v=13';
-import { makeRealHands } from './realhands.js?v=13';
-import { makeWatch } from './watch.js?v=13';
-import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=13';
-import { SUN, makeWorld } from './world.js?v=13';
+import { makeBlood } from './blood.js?v=14';
+import { makeCrowd } from './crowd.js?v=14';
+import { makeHands } from './hands.js?v=14';
+import { makeHealth } from './health.js?v=14';
+import { makeMe } from './me.js?v=14';
+import { makeOnline } from './online.js?v=14';
+import { PEOPLE } from './people.js?v=14';
+import { makeRealHands } from './realhands.js?v=14';
+import { makeWatch } from './watch.js?v=14';
+import { KINDS, keepOffTable, makeWeapons } from './weapons.js?v=14';
+import { SUN, makeWorld } from './world.js?v=14';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -60,6 +61,10 @@ function buzz(hand, strength, milliseconds) {
 }
 
 const palm = new THREE.Vector3();
+const headPosition = new THREE.Vector3();
+const facing = new THREE.Euler(0, 0, 0, 'YXZ');
+const turn = new THREE.Quaternion();
+const pace = new THREE.Vector3();       // how fast you are going right now
 
 function grab(grip, reach = BODY_REACH) {
   weapons.firm(grip); // a weapon that just appeared in your hand: now you really hold it
@@ -124,7 +129,7 @@ const blood = makeBlood({
   floorSize: BASEPLATE_SIZE,
   sheets: { splash: sheet('splash'), marks: sheet('splats') },
   sun: SUN,
-  catchers: () => [me, ...crowd.people, ...crowd.bodies], // drops can land on you too
+  catchers: () => [me, ...crowd.people, ...crowd.bodies, ...crowd.players], // drops can land on you too
 });
 const crowd = makeCrowd({
   scene,
@@ -132,21 +137,53 @@ const crowd = makeCrowd({
   blood,
   floorSize: BASEPLATE_SIZE,
   you: me,
-  hitPlayer(damage, zone, from) {
-    const onHead = /head|chin|jaw/.test(zone);
-    // which side it came from: a hook lands on the side of your head
-    hitFrom.copy(from).setY(headAt.y - (onHead ? 0 : 0.6));
-    if (zone === 'chin') hitFrom.y -= 0.9;
-    head.worldToLocal(hitFrom);
-    if (zone.endsWith('L')) hitFrom.x -= hitFrom.length() * 1.3;
-    if (zone.endsWith('R')) hitFrom.x += hitFrom.length() * 1.3;
-    health.hit(damage, hitFrom);
-    for (const grip of grips) buzz(grip, onHead ? 1 : 0.7, onHead ? 160 : 110);
-  },
+  hitPlayer: hitYou,
+  targets: () => online.targets(headAt, hitYou),
+  most: (n) => online.room(n),
+  came: (enemy) => online.came(enemy),
+  sinks: (enemy) => online.sinks(enemy),
+  goes: (enemy) => online.goes(enemy),
 });
+
+/** Something hits you. `zone` is where, and `from` where it came from. */
+function hitYou(damage, zone, from) {
+  const onHead = /head|chin|jaw/.test(zone);
+  // which side it came from: a hook lands on the side of your head
+  hitFrom.copy(from).setY(headAt.y - (onHead ? 0 : 0.6));
+  if (zone === 'chin') hitFrom.y -= 0.9;
+  head.worldToLocal(hitFrom);
+  if (zone.endsWith('L')) hitFrom.x -= hitFrom.length() * 1.3;
+  if (zone.endsWith('R')) hitFrom.x += hitFrom.length() * 1.3;
+  health.hit(damage, hitFrom);
+  for (const grip of grips) buzz(grip, onHead ? 1 : 0.7, onHead ? 160 : 110);
+}
+
 const health = makeHealth(head, () => {
   for (const grip of grips) letGo(grip, true);
-  crowd.stepBack(head);
+  if (!online.wokeUp()) crowd.stepBack(head); // when you play together, you wake up somewhere else
+});
+
+// --- Playing together
+const online = makeOnline({
+  scene, head, player, me, grips, weapons, crowd, health,
+  struck: hitYou,
+  say: (text) => watch.say(text),
+  changed: () => watch.change(2, online.items()),
+  /** Puts you somewhere else, looking at a place. */
+  moveTo(place, look) {
+    player.updateMatrixWorld(true);
+    facing.setFromQuaternion(head.getWorldQuaternion(turn));
+    player.rotation.y += Math.atan2(place.x - look.x, place.z - look.z) - facing.y;
+    player.updateMatrixWorld(true);
+    head.getWorldPosition(headPosition);
+    player.position.x += place.x - headPosition.x;
+    player.position.z += place.z - headPosition.z;
+    player.updateMatrixWorld(true);
+    if (keepOffTable(head.getWorldPosition(headPosition), player.position, 0.4)) player.updateMatrixWorld(true);
+    pace.set(0, 0, 0);
+    me.jump();
+    for (const hand of hands) hand.path.restart();
+  },
 });
 
 // --- Your watch: choose a weapon, or who you want to fight
@@ -163,10 +200,11 @@ const watch = makeWatch({
   pages: [
     { title: 'Weapons', sheet: './textures/arms.webp', across: 3, cell: [384, 128], items: Object.entries(KINDS).map(([key, { name, note }]) => ({ key, name, note })) },
     { title: 'Enemies', sheet: './textures/people.webp', across: 5, cell: [160, 160], items: PEOPLE.map((person) => ({ person, name: person.name, bars: [['health', healthOf(person)], ['speed', speedOf(person)], ['power', powerOf(person)]] })) },
+    { title: 'Online', most: 14, items: online.items() },
   ],
   now: () => weapons.current?.title ?? 'fists',
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
-  picked: (page, item) => (page === 0 ? pickWeapon(item) : pickEnemy(item)),
+  picked: (page, item) => [pickWeapon, pickEnemy, online.picked][page](item),
 });
 
 // Without controllers: your real hands. They do everything a controller does.
@@ -194,12 +232,12 @@ function pickWeapon({ key, name }) {
 }
 
 function pickEnemy({ person, name }) {
-  return crowd.pick(person) ? `${name} is coming` : 'Six at once is the most';
+  return crowd.pick(person) ? `${name} is coming` : `${{ 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six' }[online.room(6)]} at once is the most`;
 }
 
 /** Tries one of your attacks on everyone who can be hit, and returns how hard it landed. */
 function attack(tryOn) {
-  for (const target of [...crowd.people, ...crowd.bodies]) {
+  for (const target of [...crowd.players, ...crowd.people, ...crowd.bodies]) {
     const power = tryOn(target);
     if (power > 0) return power;
   }
@@ -230,7 +268,7 @@ function fight(seconds) {
     }
     // A sharp blade on his throat: draw it across, and it opens.
     if (weapon.hands.length && !weapon.stuck && !weapon.blunt && weapon.slice > 0.3) {
-      for (const person of crowd.people) {
+      for (const person of [...crowd.people, ...crowd.players]) {
         const touch = person.draw(weapon.path, weapon, seconds);
         if (touch > 0) for (const { hand: grip } of weapon.hands) if (touch === 1 || Math.random() < seconds * 20) buzz(grip, touch === 1 ? 1 : touch, touch === 1 ? 180 : 30);
         if (touch === 1) weapon.dripping = 6;
@@ -263,10 +301,12 @@ function fight(seconds) {
     }
   }
 
+  online.update(seconds);
   crowd.update(seconds, head, headAt, renderer.xr.isPresenting && !health.knockedOut);
   weapons.settle();
   crowd.keepOut(headAt, player.position);
   health.update(seconds);
+  online.send(seconds);
   world.follow(headAt);
 }
 
@@ -284,11 +324,7 @@ function readStick(hand) {
 }
 
 const looking = new THREE.Vector3();
-const pace = new THREE.Vector3();       // how fast you are going right now
 let turning = 0;
-const headPosition = new THREE.Vector3();
-const facing = new THREE.Euler(0, 0, 0, 'YXZ');
-const turn = new THREE.Quaternion();
 
 /** A small push of the stick is slow and precise, all the way is full speed. */
 const soften = (amount) => Math.sign(amount) * (Math.max(Math.abs(amount) - STICK_DEAD_ZONE, 0) / (1 - STICK_DEAD_ZONE)) ** 1.4;
@@ -403,11 +439,27 @@ async function checkForVR() {
   help.innerHTML = ready ? controls : 'Open this page in the web browser inside your VR headset.';
 }
 
+// --- Your microphone, for playing online. It only listens when you turn it on here, and the browser asks you first.
+const micButton = document.getElementById('mic');
+async function turnOnMic() {
+  if (online.net.hasMic) return;
+  micButton.disabled = true;
+  try {
+    online.setMic(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
+    micButton.textContent = 'Microphone is on';
+  } catch {
+    micButton.disabled = false;
+    micButton.textContent = 'The microphone was not allowed. Try again';
+  }
+}
+micButton.addEventListener('click', turnOnMic);
+
 enter.addEventListener('click', async () => {
   enter.disabled = true;
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     session.addEventListener('end', () => {
+      online.leave();
       for (const grip of grips) letGo(grip, true);
       weapons.choose(null);
       health.reset();
