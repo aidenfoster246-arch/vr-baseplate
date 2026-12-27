@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { TABLE, crossing } from './weapons.js?v=18';
+import { TABLE, crossing } from './weapons.js?v=19';
 
 // How the Minotaur fights: a boss of three metres with an axe in each hand. The rest of him (bleeding, wounds, falling, dying) works
 // like everybody else, in enemy.js. Everything is in metres and seconds.

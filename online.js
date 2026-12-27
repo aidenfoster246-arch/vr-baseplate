@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=18';
-import { makeNet } from './net.js?v=18';
-import { ANYONE, PEOPLE } from './people.js?v=18';
-import { KINDS } from './weapons.js?v=18';
-import { WEARS } from './avatar.js?v=18';
+import { JOINTS } from './body.js?v=19';
+import { makeNet } from './net.js?v=19';
+import { ANYONE, PEOPLE } from './people.js?v=19';
+import { KINDS } from './weapons.js?v=19';
+import { WEARS } from './avatar.js?v=19';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.

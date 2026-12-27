@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makePersonLookReal } from './looks.js?v=18';
-import { PEOPLE } from './people.js?v=18';
-import { getReady, sendPictures } from './smooth.js?v=18';
+import { makePersonLookReal } from './looks.js?v=19';
+import { PEOPLE } from './people.js?v=19';
+import { getReady, sendPictures } from './smooth.js?v=19';
 
 // Who you are: one of the 15 people, and what he wears. The hats and masks are unlocked with a code in the menu.
 // Everything is in metres, and everything is fitted in the rest pose of whoever wears it.

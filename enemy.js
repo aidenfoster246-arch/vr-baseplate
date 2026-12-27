@@ -1,22 +1,22 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=18';
-import { Body } from './body.js?v=18';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=18';
-import { Chest } from './chest.js?v=18';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=18';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=18';
-import { skinTone } from './avatar.js?v=18';
-import { makeGloves } from './guns.js?v=18';
-import { Gashes, shareWounds } from './gashes.js?v=18';
-import { makePersonLookReal } from './looks.js?v=18';
-import { Piece } from './piece.js?v=18';
-import { flightHits, frame, reachTo } from './reach.js?v=18';
-import { Rope, makeTube } from './rope.js?v=18';
-import { Soak } from './soak.js?v=18';
-import { makeLimbs } from './limbs.js?v=18';
-import { Shape } from './shape.js?v=18';
-import { ATTACKS, makeBrain } from './minotaur.js?v=18';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=18';
+import { makeWounds } from './blood.js?v=19';
+import { Body } from './body.js?v=19';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=19';
+import { Chest } from './chest.js?v=19';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=19';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=19';
+import { skinTone } from './avatar.js?v=19';
+import { makeGloves } from './guns.js?v=19';
+import { Gashes, shareWounds } from './gashes.js?v=19';
+import { makePersonLookReal } from './looks.js?v=19';
+import { Piece } from './piece.js?v=19';
+import { flightHits, frame, reachTo } from './reach.js?v=19';
+import { Rope, makeTube } from './rope.js?v=19';
+import { Soak } from './soak.js?v=19';
+import { makeLimbs } from './limbs.js?v=19';
+import { Shape } from './shape.js?v=19';
+import { ATTACKS, makeBrain } from './minotaur.js?v=19';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=19';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.

@@ -23,6 +23,7 @@ Open that link in your headset's browser and press **Enter VR**.
   - Everybody can pick enemies, and everybody can fight, grab and cut the same ones. They go after whoever is nearest. With more players, fewer enemies fit in.
   - To talk, press **Turn on microphone** on the start page before you enter VR. In a room with a code your voice is on, in a public room it is off until you turn it on. On the online page you can turn off all voices, or only one player's.
   - You can't grab a living player.
+- **Bats, maces and hammers:** a good hit on somebody's head knocks him out for a few seconds. A good hit on his leg takes it away from under him, and he limps after that. Hit his chest again and again, and it slowly opens: first you see his ribs, and in the end his lungs and his beating heart. He loses a lot of blood by then. It can happen to you too.
 - **Weight:** every weapon has its own. A heavy one follows your hand slowly, hangs down, swings on when you stop, and hits harder. Two hands make it a lot easier.
 - **Glock 19:** the trigger shoots, and it points where your controller points. It holds 15 rounds. A or B reloads (Y in your left hand). A bullet in the head kills, others go in small and come out bigger, and can go on into whoever stands behind. You can hold it with two hands for less recoil.
 - **Boxing gloves:** you wear them on both hands. You don't have to squeeze to make a fist, and they leave bruises instead of cuts.
@@ -35,10 +36,10 @@ Open that link in your headset's browser and press **Enter VR**.
 - **Throwing an enemy:** grab him, swing him and let go. He lies there for a while, may try to get up too early, and then slowly gets to his feet. That takes 10 seconds or more. Hit him or grab him while he gets up, and he goes down again.
 - **Fist:** squeeze with nothing near your hand.
 - **Without controllers:** put your controllers down and the game shows your own hands, with every finger. You can switch at any moment. Hand tracking has to be on in the settings of your headset.
-  - Make a fist to grab a weapon or an enemy, and open your hand to let go or throw. A fist also punches. You can take small things between your thumb and finger.
-  - Walk: pinch your left thumb and index finger, and pull your hand the way you want to go. Further is faster.
+  - Make a fist to grab a weapon or an enemy, and open your hand to let go or throw. A fist also punches. You can take small things between your thumb and finger. Something that lies further away gets a green ring when you reach out to it: make a fist, and it flies into your hand.
+  - Walk: let your arms hang and swing them past each other, like you do when you really walk. Faster swings make you run. You can also pinch your left thumb and index finger, and pull your hand the way you want to go. Further is faster.
   - Turn: do the same with your right hand, and pull it to the side.
-  - Menu: tap the palm of your left hand with your right index finger. Then push the buttons with your finger, or point and pinch.
+  - Menu: look at the palm of your open left hand. There is a button on it: touch it with your right index finger. Then push the buttons with your finger, or point and pinch.
   - Keep your hands where the headset can see them. Very quick swings are harder for it to follow than with controllers.
 - **The Minotaur:** a boss, last on the enemy page of the menu. He is 3 metres tall and holds a giant axe in each hand. He chops, sweeps, slams both axes down, stomps, throws you back with his horns, and charges when you are far away.
   - Dodge, or hold your weapon in the way of his axe. A heavy weapon in two hands stops it. A light one in one hand only takes some of the force out of it.

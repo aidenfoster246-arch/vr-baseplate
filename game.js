@@ -1,24 +1,24 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=18';
-import { Chest } from './chest.js?v=18';
-import { makeCrowd } from './crowd.js?v=18';
-import { makeHands } from './hands.js?v=18';
-import { makeHealth } from './health.js?v=18';
-import { dress, makeAvatars } from './avatar.js?v=18';
-import { makeGuns } from './guns.js?v=18';
-import { makeHint } from './hint.js?v=18';
-import { makeMe } from './me.js?v=18';
-import { makeMenu } from './menu.js?v=18';
-import { makeOnline } from './online.js?v=18';
-import { EDGE_TURNED } from './enemy.js?v=18';
-import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=18';
+import { makeBlood } from './blood.js?v=19';
+import { Chest } from './chest.js?v=19';
+import { makeCrowd } from './crowd.js?v=19';
+import { makeHands } from './hands.js?v=19';
+import { makeHealth } from './health.js?v=19';
+import { dress, makeAvatars } from './avatar.js?v=19';
+import { makeGuns } from './guns.js?v=19';
+import { makeHint } from './hint.js?v=19';
+import { makeMe } from './me.js?v=19';
+import { makeMenu } from './menu.js?v=19';
+import { makeOnline } from './online.js?v=19';
+import { EDGE_TURNED } from './enemy.js?v=19';
+import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=19';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=18';
-import { drawOnce, sendNext } from './smooth.js?v=18';
-import { makeSound } from './sound.js?v=18';
-import { makeSparks } from './sparks.js?v=18';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=18';
-import { SUN, makeWorld } from './world.js?v=18';
+import { makeRealHands } from './realhands.js?v=19';
+import { drawOnce, sendNext } from './smooth.js?v=19';
+import { makeSound } from './sound.js?v=19';
+import { makeSparks } from './sparks.js?v=19';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=19';
+import { SUN, makeWorld } from './world.js?v=19';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=18';
-import { Skewer, TABLE, keepOffTable } from './weapons.js?v=18';
+import { makeWounds } from './blood.js?v=19';
+import { Skewer, TABLE, keepOffTable } from './weapons.js?v=19';
 
 // The chicken and the snake. They can do everything the game expects of somebody who walks around: be hit, cut, stabbed, kicked, shot,
 // picked up and torn apart. Everything is in metres and seconds.
@@ -478,12 +478,14 @@ export function makeChicken(options) {
 
 // ---------------------------------------------------------------- the snake
 
-const JOINTS = 20, ROUND = 10;
+const JOINTS = 20, ROUND = 14, SCALES = 10;       // the picture of the scales repeats this often along the whole snake
 let skin = null;
 function snakeSkin() {
   if (skin) return skin;
   const loader = new THREE.TextureLoader(), get = (name, color) => { const one = loader.load(`./textures/${name}.webp`); one.wrapS = one.wrapT = THREE.RepeatWrapping; one.anisotropy = 4; if (color) one.colorSpace = THREE.SRGBColorSpace; return one; };
-  return (skin = new THREE.MeshStandardMaterial({ map: get('snake', true), normalMap: get('snake_normal', false), roughness: 0.46 }));
+  const scales = get('snake_normal', false);
+  scales.repeat.set(1, SCALES);
+  return (skin = new THREE.MeshStandardMaterial({ map: get('snake', true), normalMap: scales, roughness: 0.52, envMapIntensity: 0.8, color: '#d9d2c8' }));
 }
 
 /** A long soft body: points on a line, with a skin around them. */
@@ -491,14 +493,15 @@ class Tube {
   constructor(scene, count, gap, thick, from = 0, all = count) {
     this.points = Array.from({ length: count }, () => ({ at: new THREE.Vector3(), old: new THREE.Vector3() }));
     this.gap = gap;
-    this.thick = (i) => thick * Math.min(0.62 + (i + from) * 0.16, 1) * (1 - Math.max((i + from) / (all - 1) - 0.55, 0) ** 1.4 * 1.9);
+    // a thin neck, a heavy middle, and a tail that gets thin quickly
+    this.thick = (i) => { const f = (i + from) / (all - 1); return thick * (0.52 + 0.56 * THREE.MathUtils.smoothstep(f, 0.02, 0.36)) * (1 - 0.66 * THREE.MathUtils.smoothstep(f, 0.58, 0.98)); };
     const shape = this.shape = new THREE.BufferGeometry();
     const rows = count * 2 - 1;
     this.rows = rows;
     shape.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rows * (ROUND + 1) * 3), 3).setUsage(THREE.DynamicDrawUsage));
     shape.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(rows * (ROUND + 1) * 3), 3).setUsage(THREE.DynamicDrawUsage));
     const uv = [], index = [];
-    for (let r = 0; r < rows; r++) for (let k = 0; k <= ROUND; k++) uv.push(k / ROUND, -(from + r / 2) * gap / 0.20);
+    for (let r = 0; r < rows; r++) for (let k = 0; k <= ROUND; k++) uv.push(k / ROUND, 1 - (from + r / 2) / (all - 1));
     for (let r = 0; r < rows - 1; r++) for (let k = 0; k < ROUND; k++) { const a = r * (ROUND + 1) + k, b = a + 1, c = a + ROUND + 1; index.push(a, c, b, b, c, c + 1); }
     shape.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     shape.setIndex(index);
@@ -556,7 +559,9 @@ class Tube {
       for (let k = 0; k <= ROUND; k++) { // it starts under its belly
         const angle = k / ROUND * Math.PI * 2, x = -Math.sin(angle), y = -Math.cos(angle), n = r * (ROUND + 1) + k;
         const nx = side.x * x + up.x * y, ny = side.y * x + up.y * y, nz = side.z * x + up.z * y;
-        position.setXYZ(n, here.x + nx * fat, here.y + ny * fat * 0.88, here.z + nz * fat);
+        // flat below, and a bit of a ridge on its back
+        const wide = fat * (1 - 0.13 * Math.max(y, 0)), high = y * fat * (y < 0 ? 0.80 : 1.02);
+        position.setXYZ(n, here.x + side.x * x * wide + up.x * high, here.y + side.y * x * wide + up.y * high, here.z + side.z * x * wide + up.z * high);
         normal.setXYZ(n, nx, ny, nz);
       }
     }
