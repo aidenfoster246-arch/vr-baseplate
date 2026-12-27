@@ -200,7 +200,7 @@ export function makeBrain(him) {
           ?? meets(v1.lerpVectors(was.one, now.one, k / 4).clone(), way.lerpVectors(was.two, now.two, k / 4).clone(), 0.09, target);
         if (!where) continue;
         hits.add(target);
-        target.hit(how.damage * (through ?? 1) * him.person.power * (where === 'head' ? 1.25 : 1), where, him.body.position, 2.6 * (through ?? 1));
+        target.hit(how.damage * (through ?? 1) * him.person.power * (where === 'head' ? 1.25 : 1), where, him.body.position, 2.6 * (through ?? 1), true);
         him.say('cut', target.at, 1.2, 0.8);
         return;
       }

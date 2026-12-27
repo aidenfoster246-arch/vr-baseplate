@@ -3,6 +3,9 @@ import * as THREE from 'three';
 // Sparks when metal hits metal, and dust when something heavy hits the ground. Everything is in metres and seconds.
 const SPARKS = 110;
 const PUFFS = 26;
+const FEATHERS = 60;
+
+const hidden = new THREE.Matrix4().makeScale(0, 0, 0), tint = new THREE.Color(), pose = new THREE.Matrix4(), way = new THREE.Quaternion(), one_ = new THREE.Vector3(1, 1, 1);
 
 export function makeSparks(scene) {
   const list = Array.from({ length: SPARKS }, () => ({ at: new THREE.Vector3(), speed: new THREE.Vector3(), life: 0, long: 1 }));
@@ -48,6 +51,15 @@ export function makeSparks(scene) {
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(glow), transparent: true, depthWrite: false, toneMapped: false, fog: false }));
   flash.visible = false;
   scene.add(flash);
+  // feathers that float down
+  const plume = new THREE.PlaneGeometry(0.018, 0.055, 1, 4);
+  { const { position } = plume.attributes; for (let i = 0; i < position.count; i++) { const t = position.getY(i) / 0.055 + 0.5; position.setXYZ(i, position.getX(i) * (0.35 + 0.65 * Math.sin(Math.PI * (0.12 + 0.8 * t))), position.getY(i), 0.010 * t * t); } }
+  const feathers = new THREE.InstancedMesh(plume, new THREE.MeshStandardMaterial({ color: '#b5622c', roughness: 0.8, side: THREE.DoubleSide }), FEATHERS);
+  feathers.frustumCulled = false;
+  feathers.visible = false;
+  scene.add(feathers);
+  const plumes = Array.from({ length: FEATHERS }, (_, i) => { feathers.setMatrixAt(i, hidden); feathers.setColorAt(i, tint.setHSL(0.045 + 0.03 * Math.random(), 0.55, 0.25 + 0.5 * Math.random() ** 2)); return { at: new THREE.Vector3(), speed: new THREE.Vector3(), age: 99, sway: Math.random() * 6, turn: new THREE.Euler(), rests: false }; });
+  let nextPlume = 0, floating = 0;
   let flashes = 0, flashSize = 0;
   const random = (a, b) => a + Math.random() * (b - a);
 
@@ -66,6 +78,44 @@ export function makeSparks(scene) {
       flashes = 1;
       flashSize = 0.10 + 0.24 * hard;
     },
+    /** A gun goes off: a flash, a few sparks and a bit of smoke. */
+    muzzle(at, along) {
+      for (let i = 0; i < 7; i++) {
+        const one = list[next++ % SPARKS];
+        one.at.copy(at);
+        one.speed.copy(along).multiplyScalar(random(5, 13)).add(places_.set(random(-1, 1), random(-1, 1), random(-1, 1)).multiplyScalar(1.4));
+        one.life = one.long = random(0.03, 0.09);
+      }
+      alive = 1;
+      flash.position.copy(at).addScaledVector(along, 0.05);
+      flash.material.rotation = Math.random() * 6;
+      flash.visible = true;
+      flashes = 0.8;
+      flashSize = 0.26;
+      for (let i = 0; i < 2; i++) {
+        const one = puffs[nextPuff++ % PUFFS];
+        one.sprite.position.copy(at).addScaledVector(along, 0.03 + 0.05 * i);
+        one.speed.copy(along).multiplyScalar(random(0.4, 1.0)).add(places_.set(random(-0.1, 0.1), random(0.1, 0.3), random(-0.1, 0.1)));
+        one.age = 0;
+        one.life = random(0.5, 0.9);
+        one.size = 0.13;
+        one.sprite.material.rotation = Math.random() * 6;
+        one.sprite.visible = true;
+      }
+    },
+    /** Feathers fly off a chicken. */
+    feathers(at, many) {
+      for (let i = 0; i < many; i++) {
+        const one = plumes[nextPlume++ % FEATHERS];
+        one.at.copy(at).add(places_.set(random(-0.06, 0.06), random(-0.03, 0.08), random(-0.06, 0.06)));
+        one.speed.set(random(-1.3, 1.3), random(0.3, 2.0), random(-1.3, 1.3));
+        one.turn.set(random(0, 6), random(0, 6), random(0, 6));
+        one.age = 0;
+        one.rests = false;
+      }
+      feathers.visible = true;
+      floating = 1;
+    },
     /** Dust that rolls away over the ground. */
     dust(x, z, big = 1) {
       const many = Math.round(5 + 7 * big), start = Math.random() * 6.28;
@@ -81,7 +131,7 @@ export function makeSparks(scene) {
       }
     },
     /** Shows everything once below the ground, so it is ready. */
-    warmUp() { this.burst(places_.set(0, -3, 0).clone(), wide.set(0, 0, 0).clone(), 0.1); this.dust(0, -3, 0.1); },
+    warmUp() { this.burst(places_.set(0, -3, 0).clone(), wide.set(0, 0, 0).clone(), 0.1); this.dust(0, -3, 0.1); this.feathers(places_.set(0, -3, 0).clone(), 1); },
     /** `eyes` is where you look from. */
     update(seconds, eyes) {
       if (flash.visible) {
@@ -111,6 +161,27 @@ export function makeSparks(scene) {
         });
         shape.attributes.position.needsUpdate = shape.attributes.color.needsUpdate = true;
         streaks.visible = alive > 0;
+      }
+      if (floating) {
+        floating = 0;
+        plumes.forEach((one, i) => {
+          if (one.age > 30) return;
+          one.age += seconds;
+          floating += 1;
+          if (one.age > 30) return void feathers.setMatrixAt(i, hidden);
+          if (one.rests) return;
+          one.speed.x *= Math.exp(-seconds * 2.6); one.speed.z *= Math.exp(-seconds * 2.6);
+          one.speed.y = Math.max(one.speed.y - 6 * seconds, -0.35);                      // the air holds it up
+          one.at.addScaledVector(one.speed, seconds);
+          one.at.x += Math.sin(one.age * 3.2 + one.sway) * 0.25 * seconds;
+          one.at.z += Math.cos(one.age * 2.7 + one.sway) * 0.25 * seconds;
+          one.turn.x += Math.sin(one.age * 3.2 + one.sway) * 2.4 * seconds;
+          one.turn.y += 1.4 * seconds;
+          if (one.at.y < 0.006) { one.at.y = 0.006; one.turn.x = Math.PI / 2; one.turn.z = 0; one.rests = true; }
+          feathers.setMatrixAt(i, pose.compose(one.at, way.setFromEuler(one.turn), one_));
+        });
+        feathers.instanceMatrix.needsUpdate = true;
+        feathers.visible = floating > 0;
       }
       for (const one of puffs) {
         if (!one.sprite.visible) continue;

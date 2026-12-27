@@ -5,7 +5,7 @@ import { makePath } from './weapons.js?v=16';
 const KNUCKLES = new THREE.Vector3(-0.012, -0.026, -0.002);  // the front of the fist, in the left hand (the right one is mirrored)
 const IS_FIST = 0.6;                                         // how far you must squeeze before it counts as a fist
 
-export function makeHands(grips, player) {
+export function makeHands(grips, player, gloved = () => false) {
   return grips.map((grip) => {
     const front = new THREE.Vector3().copy(KNUCKLES);
     const path = makePath(grip, player, front, front);
@@ -23,8 +23,8 @@ export function makeHands(grips, player) {
       get weapon() { return grip.userData.weapon ?? null; },
       /** Whether a punch counts right now: a closed, empty fist. */
       get isFist() {
-        const squeeze = grip.userData.gamepad?.buttons[1]?.value ?? 0;
-        return grip.visible && squeeze > IS_FIST && !hand.weapon && !grip.userData.holding;
+        const squeeze = gloved() ? 1 : grip.userData.gamepad?.buttons[1]?.value ?? 0; // in a boxing glove it always is
+        return grip.visible && !grip.userData.lost && squeeze > IS_FIST && !hand.weapon && !grip.userData.holding;
       },
       update(seconds) {
         if (seconds <= 0) return;

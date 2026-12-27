@@ -3,15 +3,19 @@ import { makeBlood } from './blood.js?v=16';
 import { makeCrowd } from './crowd.js?v=16';
 import { makeHands } from './hands.js?v=16';
 import { makeHealth } from './health.js?v=16';
+import { dress, makeAvatars } from './avatar.js?v=16';
+import { makeGuns } from './guns.js?v=16';
+import { makeHint } from './hint.js?v=16';
 import { makeMe } from './me.js?v=16';
+import { makeMenu } from './menu.js?v=16';
 import { makeOnline } from './online.js?v=16';
 import { EDGE_TURNED } from './enemy.js?v=16';
-import { EVERYONE } from './people.js?v=16';
+import { ANIMALS, EVERYONE, PEOPLE } from './people.js?v=16';
+import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 import { makeRealHands } from './realhands.js?v=16';
 import { drawOnce, sendNext } from './smooth.js?v=16';
 import { makeSound } from './sound.js?v=16';
 import { makeSparks } from './sparks.js?v=16';
-import { makeWatch } from './watch.js?v=16';
 import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=16';
 import { SUN, makeWorld } from './world.js?v=16';
 
@@ -60,7 +64,10 @@ const grips = [0, 1].map((i) => {
   grip.addEventListener('disconnected', () => letGo(grip, true));
   return grip;
 });
-const hands = makeHands(grips, player);
+const hands = makeHands(grips, player, () => me.gloved);
+const hint = makeHint(head);
+// Where you point, for the menu and the gun
+const rays = [0, 1].map((i) => { const ray = renderer.xr.getController(i); player.add(ray); return ray; });
 
 /** Makes a controller vibrate. */
 function buzz(hand, strength, milliseconds) {
@@ -74,6 +81,7 @@ const turn = new THREE.Quaternion();
 const pace = new THREE.Vector3();       // how fast you are going right now
 
 function grab(grip, reach = BODY_REACH) {
+  if (grip.userData.lost) return; // there is no hand
   weapons.firm(grip); // a weapon that just appeared in your hand: now you really hold it
   if (grip.userData.holding || grip.userData.weapon) return;
   const weapon = weapons.near(grip);
@@ -130,7 +138,7 @@ const sheet = (name) => {
   picture.anisotropy = 4;
   return picture;
 };
-const me = makeMe({ scene, renderer, head, grips, blood: () => blood });
+const me = makeMe({ scene, renderer, head, grips, blood: () => blood, noise: (kind, at, loud) => sound.play(kind, at, loud) });
 const blood = makeBlood({
   scene,
   floorSize: BASEPLATE_SIZE,
@@ -232,7 +240,7 @@ const crowd = makeCrowd({
   sound,
   effects: {
     drop: (at, speed) => weapons.lay('minoaxe', at, speed),
-    dust: sparks.dust, shake,
+    dust: sparks.dust, feathers: sparks.feathers, shake,
     clash(at, hard, guard, speed) {
       clang(at, hard, true, guard.weapon);
       guard.weapon?.knock(speed);
@@ -249,7 +257,12 @@ const crowd = makeCrowd({
 const thrown = new THREE.Vector3();     // how fast a really hard hit throws you back
 
 /** Something hits you. `zone` is where, `from` where it came from, and `throws` how hard it throws you back. */
-function hitYou(damage, zone, from, throws = 0) {
+function hitYou(damage, zone, from, throws = 0, axe = false) {
+  // the axe of the Minotaur can take an arm or a leg. That doesn't kill you
+  if (axe && Math.random() < 0.5) {
+    const left = ['arm_l', 'arm_r', 'leg_l', 'leg_r'].filter((limb) => me.limbs?.has(limb) && (/head|chest/.test(zone) ? limb.startsWith('arm') : true));
+    if (left.length && loseLimb(left[Math.floor(Math.random() * left.length)], 0.2 + Math.random() * 0.5, from)) damage = Math.min(damage * 0.4, Math.max(health.health - 15, 5));
+  }
   if (throws > 0) thrown.set(headAt.x - from.x, 0, headAt.z - from.z).setLength(Math.min(throws, 7));
   const onHead = /head|chin|jaw/.test(zone);
   // which side it came from: a hook lands on the side of your head
@@ -263,6 +276,7 @@ function hitYou(damage, zone, from, throws = 0) {
 }
 
 const health = makeHealth(head, () => {
+  me.limbs?.reset(); // you wake up in one piece
   for (const grip of grips) letGo(grip, true);
   if (!online.wokeUp()) crowd.stepBack(head); // when you play together, you wake up somewhere else
 });
@@ -273,8 +287,10 @@ const online = makeOnline({
   struck: hitYou,
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
   noise: (...what) => sound.play(...what),
-  say: (text) => watch.say(text),
-  changed: () => watch.change(2, online.items()),
+  say: (text) => { menu.say(text); if (!menu.open) hint.say(text); },
+  changed: () => menu.change(ONLINE, online.items()),
+  maimed: loseLimb,
+  bang: (from, way) => guns.bang(from, way),
   /** Puts you somewhere else, looking at a place. */
   moveTo(place, look) {
     player.updateMatrixWorld(true);
@@ -292,7 +308,71 @@ const online = makeOnline({
   },
 });
 
-// --- Your watch: choose a weapon, or who you want to fight
+// --- Who you are
+const avatars = makeAvatars({
+  renderer, head, scene,
+  say: (text) => menu.say(text),
+  async changed(look, wear) {
+    menu.change(AVATAR, avatars.items());
+    online.become(look, wear);
+    const mine = (avatars.wanted = `${look} ${wear}`);
+    try {
+      const gltf = await dress(await new GLTFLoader().loadAsync(`./models/enemies/${PEOPLE[look].file}.glb`), wear);
+      if (mine === avatars.wanted) me.wear(gltf);
+    } catch (error) { console.warn('That avatar could not be loaded.', error); menu.say('That did not load. Try again'); }
+  },
+});
+
+// --- Losing an arm or a leg, and growing it back
+const flies = new THREE.Vector3();
+/** You lose a part of an arm or a leg. `cut` is where, from 0 (at your body) to 1, and `from` where it came from. */
+function loseLimb(limb, cut, from) {
+  if (health.knockedOut || !me.limbs) return false;
+  flies.set(headAt.x - from.x, 0, headAt.z - from.z).setLength(1.4).setY(2);
+  if (!me.limbs.lose(limb, THREE.MathUtils.clamp(cut, 0.14, 0.86), flies.clone())) return false;
+  if (limb.startsWith('arm')) { const grip = gripOf(limb === 'arm_l' ? 'left' : 'right'); if (grip) { letGo(grip, true); grip.userData.lost = true; } }
+  for (const grip of grips) buzz(grip, 1, 350);
+  hint.say(`Hold a trigger to grow your ${limb.startsWith('arm') ? 'arm' : 'leg'} back`, 6);
+  online.limbs();
+  return true;
+}
+/** How far the trigger of a hand is pulled. A real hand pinches. */
+const triggerOf = (grip) => (grip?.userData.isHand ? (realHands.of(grip.userData.side)?.pinching ? 1 : 0) : grip?.userData.gamepad?.buttons[0]?.value ?? 0);
+let growingFor = 0;
+function growLimbs(seconds) {
+  const { limbs } = me;
+  if (!limbs) return;
+  for (const [side, limb] of [['left', 'arm_l'], ['right', 'arm_r']]) { const grip = gripOf(side); if (grip) grip.userData.lost = !limbs.has(limb); }
+  if (!limbs.any) return;
+  if (!menu.open && !health.knockedOut && grips.some((grip) => triggerOf(grip) > 0.5)) {
+    limbs.grow(seconds);
+    growingFor += seconds;
+    if (growingFor > 0.12) { growingFor = 0; for (const grip of grips) buzz(grip, 0.25, 40); online.limbs(); }
+    if (!limbs.any) { hint.say('As good as new'); online.limbs(); }
+  }
+}
+
+// --- The guns
+const guns = makeGuns({
+  scene, weapons, sound, sparks,
+  targets: () => [...crowd.players, ...crowd.people, ...crowd.bodies],
+  buzz: (grip, strength, milliseconds) => buzz(grip, strength, milliseconds),
+  fired: (from, way) => online.fired(from, way),
+  hint: (text) => hint.say(text),
+});
+const aimWay = new THREE.Vector3();
+/** Tells both hands where their controller points, seen from the hand. The barrel of a gun follows that. */
+function aimHands() {
+  grips.forEach((grip, i) => {
+    if (grip.userData.isHand) { grip.userData.aim = (grip.userData.aim ?? new THREE.Vector3()).set(0, -0.94, -0.34); return; }
+    if (!grip.visible || !rays[i].visible) return;
+    aimWay.set(0, 0, -1).applyQuaternion(rays[i].quaternion).applyQuaternion(turn.copy(grip.quaternion).invert());
+    (grip.userData.aim ??= new THREE.Vector3()).copy(aimWay);
+  });
+}
+
+// --- The menu: choose a weapon, who comes, who you are, or play online
+const [, , , AVATAR, CODES, ONLINE] = [0, 1, 2, 3, 4, 5];
 const gripOf = (side) => grips.find((grip) => grip.userData.side === side);
 const share = (key) => { // how much of something he has, compared to the others
   const all = EVERYONE.filter((person) => !person.boss).map((person) => person[key]);
@@ -300,29 +380,52 @@ const share = (key) => { // how much of something he has, compared to the others
   return (person) => (person.boss ? (key === 'speed' ? 0.55 : 1) : 0.15 + 0.85 * (person[key] - least) / (most - least));
 };
 const healthOf = share('health'), speedOf = share('speed'), powerOf = share('power');
-const watch = makeWatch({
-  scene, me, head,
+const FRIENDS = [
+  { key: 'friend', name: 'Friend', note: 'walks around, does not fight' },
+  { key: 'dummy', name: 'Dummy', note: 'only stands there' },
+  { key: 'chicken', name: 'Chicken', note: 'friendly' },
+  { key: 'snake', name: 'Snake', note: 'it bites when you come close' },
+  { key: 'sweep', name: 'Clean up', note: 'everybody goes away', wide: 2 },
+];
+const menu = makeMenu({
+  scene, player, head,
   buzz: (side, strength, milliseconds) => buzz(gripOf(side), strength, milliseconds),
   pages: [
-    { title: 'Weapons', sheet: './textures/arms.webp', across: 3, cell: [384, 128], items: Object.entries(KINDS).filter(([, kind]) => !kind.hidden).map(([key, { name, note }]) => ({ key, name, note })) },
-    { title: 'Enemies', sheet: './textures/people.webp', across: 5, cell: [160, 160], items: EVERYONE.map((person) => ({ person, name: person.name, bars: [['health', healthOf(person)], ['speed', speedOf(person)], ['power', powerOf(person)]] })) },
-    { title: 'Online', most: 14, items: online.items() },
+    { title: 'Weapons', sheet: './textures/arms.webp', across: 3, down: 4, sheetAcross: 3, cell: [384, 128], items: Object.entries(KINDS).filter(([, kind]) => !kind.hidden).map(([key, { name, note }]) => ({ key, name, note })) },
+    { title: 'Enemies', sheet: './textures/people.webp', across: 6, down: 3, sheetAcross: 5, cell: [160, 160], items: EVERYONE.map((person) => ({ person, name: person.name, bars: [['health', healthOf(person)], ['speed', speedOf(person)], ['power', powerOf(person)]] })) },
+    { title: 'Friends', across: 2, down: 3, items: FRIENDS },
+    { title: 'Avatar', sheet: './textures/people.webp', across: 6, down: 3, sheetAcross: 5, cell: [160, 160], items: avatars.items() },
+    { title: 'Codes', across: 10, down: 4, keyboard: true, hint: 'type a code', items: avatars.keys },
+    { title: 'Online', across: 2, down: 4, items: online.items() },
   ],
-  now: () => weapons.current?.title ?? 'fists',
+  typed: () => avatars.typed,
+  fingers: () => ['l', 'r'].map((s) => (me.ready ? me.bones[`index_03_${s}`] : null)),
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
-  picked: (page, item) => [pickWeapon, pickEnemy, online.picked][page](item),
+  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked][page](item),
 });
+avatars.stand.position.set(-0.43, -0.23, 0.04);
+avatars.stand.rotation.y = 0.35;
+menu.board.add(avatars.stand);
+avatars.start();
 
 // Without controllers: your real hands. They do everything a controller does.
 const realHands = makeRealHands({
   renderer, player, head, grips, grab, letGo,
   gripIn: (side) => me.gripIn(side),
   near: (grip) => (weapons.near(grip)?.gap ?? 9) < 0.09 || !!crowd.near(grip.getWorldPosition(palm), 0.11),
-  busy: () => watch.open,
+  busy: () => menu.open,
+  opens: () => menu.toggle(),
 });
 
 /** The weapon you had disappears, and the new one appears in the same hand. Picking what you already hold puts it away. */
 function pickWeapon({ key, name }) {
+  if (key === 'gloves') { // on both hands
+    const on = !me.gloved;
+    if (on) weapons.choose(null);
+    me.glove(on);
+    return on ? 'Boxing gloves on' : 'Boxing gloves off';
+  }
+  me.glove(false);
   const old = weapons.current;
   if (old?.kind === key && old.hands.length) {
     weapons.choose(null);
@@ -335,6 +438,14 @@ function pickWeapon({ key, name }) {
   weapons.choose(key, hand);
   if (hand.userData.gamepad?.buttons[1]?.value > 0.5) weapons.firm(hand); // you are squeezing already
   return `${name}: in your ${hand.userData.side} hand`;
+}
+
+/** Somebody who doesn't fight, or an animal. */
+function pickFriend({ key, name }) {
+  if (key === 'sweep') { const n = crowd.sweep(); return n ? 'Everybody is gone' : 'Nobody is here'; }
+  const animal = ANIMALS.find((one) => one.animal === key), person = animal ?? PEOPLE[Math.floor(Math.random() * PEOPLE.length)];
+  if (!crowd.pick(person, animal ? 'friend' : key)) return `${online.room(6)} at once is the most`;
+  return animal ? `The ${name.toLowerCase()} is coming` : `${key === 'dummy' ? 'A dummy' : 'A friend'} is coming: the ${person.name.toLowerCase()}`;
 }
 
 function pickEnemy({ person, name }) {
@@ -357,7 +468,7 @@ function fight(seconds) {
 
   for (const weapon of weapons.all) {
     if (weapon.saw) { // the trigger of a hand that holds it
-      weapon.running = !watch.open && weapon.hands.some(({ hand: grip }) => (grip.userData.gamepad?.buttons[0]?.value ?? 0) > 0.4 || grip.userData.isHand);
+      weapon.running = !menu.open && weapon.hands.some(({ hand: grip }) => (grip.userData.gamepad?.buttons[0]?.value ?? 0) > 0.4 || grip.userData.isHand);
       for (const { hand: grip } of weapon.hands) if (weapon.throttle > 0.3) buzz(grip, 0.25 + 0.2 * weapon.throttle, 30);
     }
     if (weapon.stuck) { // it is in him: he moves with your hand
@@ -440,7 +551,7 @@ function fight(seconds) {
     // holding something that bleeds makes your hand red
     if (hand.grip.userData.holding && Math.random() < seconds * 1.5) me.stain(hand.side, 'palm', 0.25);
     if (!hand.isFist || hand.cooling > 0) continue;
-    const power = attack((target) => target.punchWith(hand.path));
+    const power = attack((target) => target.punchWith(hand.path, me.gloved));
     if (power > 0) {
       hand.cooling = 0.24;
       me.stain(hand.side, 'fist', 0.45 * power);
@@ -470,6 +581,38 @@ function readStick(hand) {
   return { x: 0, y: 0, trigger: false, button: false };
 }
 
+const buttonOf = (hand, i) => { for (const source of renderer.xr.getSession()?.inputSources ?? []) if (source.handedness === hand && source.gamepad) return !!source.gamepad.buttons[i]?.pressed; return false; };
+/** The three-line button on your left controller, or X. Most headsets keep the three lines for themselves, so X always works. */
+function menuButton() {
+  if (buttonOf('left', 4) || buttonOf('left', 12)) return true;
+  for (const source of renderer.xr.getSession()?.inputSources ?? []) if (source.handedness === 'left' && source.gamepad?.buttons.length > 6) for (let i = 7; i < source.gamepad.buttons.length; i++) if (source.gamepad.buttons[i]?.pressed) return true;
+  return false;
+}
+let reloadHeld = true;
+/** A or B: reload. In your left hand it is Y. */
+function reloads() {
+  const now = buttonOf('right', 4) || buttonOf('right', 5) || buttonOf('left', 5), yes = now && !reloadHeld;
+  reloadHeld = now;
+  return yes;
+}
+const pointing = [0, 1].map(() => ({ side: 'left', from: new THREE.Vector3(), way: new THREE.Vector3(), trigger: false }));
+/** Where both hands point, for the menu. */
+function pointers() {
+  const list = [];
+  if (!renderer.xr.isPresenting || !menu.open) return list;
+  rays.forEach((ray, i) => {
+    const grip = grips[i], one = pointing[i];
+    if (!ray.visible || !grip.userData.side || grip.userData.lost) return;
+    one.side = grip.userData.side;
+    ray.updateWorldMatrix(true, false);
+    one.from.setFromMatrixPosition(ray.matrixWorld);
+    one.way.set(0, 0, -1).transformDirection(ray.matrixWorld);
+    one.trigger = triggerOf(grip) > 0.55;
+    list.push(one);
+  });
+  return list;
+}
+
 const looking = new THREE.Vector3();
 let turning = 0;
 
@@ -484,6 +627,19 @@ function kick() {
   clicked = now;
 }
 
+/** With one leg you hop, and with none you pull yourself along. */
+const legsLost = () => (me.limbs ? ['leg_l', 'leg_r'].filter((limb) => !me.limbs.has(limb)).length : 0);
+const legSpeed = () => [1, 0.36, 0.14][legsLost()];
+let hops = 0;
+/** Without legs you are much lower. With one leg you bob up and down while you hop. */
+function sink(seconds) {
+  const lost = legsLost(), quick = Math.min(pace.length() / 2.5, 1);
+  hops = lost === 1 && quick > 0.15 ? hops + seconds * 7.5 : 0;
+  const wanted = lost === 2 ? -0.66 * me.size : lost === 1 ? -0.03 + 0.05 * Math.abs(Math.sin(hops)) * quick : 0;
+  player.position.y = THREE.MathUtils.damp(player.position.y, wanted, lost === 1 ? 14 : 5, seconds);
+  if (!lost && Math.abs(player.position.y) < 0.002) player.position.y = 0;
+}
+
 function walk(seconds) {
   const stick = readStick('left');
   const amount = Math.min(Math.hypot(stick.x, stick.y), 1);
@@ -492,7 +648,7 @@ function walk(seconds) {
     // Walk the way you are looking, staying flat even when you look up or down.
     facing.setFromQuaternion(head.getWorldQuaternion(turn));
     looking.set(stick.x, 0, stick.y).normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, facing.y)
-      .multiplyScalar(soften(amount) * (stick.trigger ? RUN_SPEED : WALK_SPEED));
+      .multiplyScalar(soften(amount) * (stick.trigger && !menu.open && !guns.inHand(gripOf('left')) ? RUN_SPEED : WALK_SPEED) * legSpeed());
   }
   // You speed up and stop smoothly, but quickly.
   pace.lerp(looking, 1 - Math.exp(-seconds * (looking.lengthSq() >= pace.lengthSq() ? SPEED_UP : SLOW_DOWN)));
@@ -523,7 +679,7 @@ function walk(seconds) {
 
 /** The right thumbstick turns you around, spinning about your own head. */
 function turnAround(seconds) {
-  const wanted = watch.open ? 0 : soften(readStick('right').x) * TURN_SPEED; // it turns the wheel of your watch when that is open
+  const wanted = menu.open ? 0 : soften(readStick('right').x) * TURN_SPEED; // it turns the pages of your menu when that is open
   turning += (wanted - turning) * (1 - Math.exp(-seconds * 18));
   if (Math.abs(turning) < 0.5) return;
 
@@ -571,6 +727,7 @@ renderer.setAnimationLoop((time) => {
     realHands.update(seconds);
     turnAround(seconds);
     walk(seconds);
+    sink(seconds);
     kick();
     player.updateMatrixWorld(true);
   }
@@ -578,8 +735,14 @@ renderer.setAnimationLoop((time) => {
   weapons.update(seconds);
   for (const hand of hands) hand.update(seconds);
   me.update(seconds, renderer.xr.isPresenting);
-  watch.update(seconds, renderer.xr.isPresenting, realHands.wheel() ?? readStick('right'), readStick('left').button);
+  growLimbs(seconds);
+  aimHands();
+  menu.update(seconds, renderer.xr.isPresenting, pointers(), realHands.of('right') ? { x: 0, y: 0 } : readStick('right'), menuButton());
+  avatars.update(seconds, menu.visible && menu.page === AVATAR);
+  hint.update(seconds);
   fight(seconds);
+  guns.update(seconds, (grip) => (menu.open ? 0 : triggerOf(grip)));
+  if (reloads()) for (const grip of grips) { const gun = guns.inHand(grip); if (gun) guns.reload(gun); }
   blood.update(seconds);
   sparks.update(seconds, headAt);
   sound.update();
@@ -603,7 +766,7 @@ function showEnemyAtMenu() {
 showEnemyAtMenu();
 
 // --- The Enter VR button
-const menu = document.getElementById('menu');
+const start = document.getElementById('menu');
 const enter = document.getElementById('enter');
 const help = document.getElementById('help');
 const controls = help.innerHTML;
@@ -640,21 +803,25 @@ enter.addEventListener('click', async () => {
       for (const grip of grips) letGo(grip, true);
       weapons.choose(null);
       health.reset();
+      me.limbs?.reset();
+      me.glove(false);
       player.position.set(0, 0, 0);
       pace.set(0, 0, 0);
       turning = 0;
       player.rotation.set(0, 0, 0);
       me.jump();
       showEnemyAtMenu();
-      menu.hidden = false;
+      start.hidden = false;
       head.position.set(0, 1.7, 0);
       head.rotation.set(0, 0, 0);
       fitWindow();
       checkForVR();
     });
     await renderer.xr.setSession(session);
-    menu.hidden = true;
-    crowd.clear(); // you pick who you want to fight on your watch
+    start.hidden = true;
+    crowd.clear(); // you pick who comes in the menu
+    menu.toggle(false);
+    hint.say('Press X for the menu', 6);
     blood.warmUp();
     renderer.compile(scene, head); // get everything ready, also what is behind you
     health.reset();

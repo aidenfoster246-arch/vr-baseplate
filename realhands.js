@@ -38,9 +38,10 @@ export function handFrame(wrist, index, middle, pinky, target) {
 /**
  * `grips` are the places of your hands in the game, `gripIn(side)` tells where a grip is inside a hand (seen from `handFrame`),
  * and `grab(grip)` and `letGo(grip)` are called when you close and open your hand. `near(grip)` is whether there is something to grab,
- * and `busy()` whether the wheel of your watch is open: then a pinch of your right hand picks, and pulling it turns the wheel.
+ * and `busy()` whether the menu is open: then a pinch only picks something. `opens()` is called when you tap the palm of your left hand
+ * with your right index finger.
  */
-export function makeRealHands({ renderer, player, head, grips, gripIn, grab, letGo, near, busy }) {
+export function makeRealHands({ renderer, player, head, grips, gripIn, grab, letGo, near, busy, opens = () => {} }) {
   const hands = grips.map((grip, i) => {
     const space = renderer.xr.getHand(i);
     const marker = makeMarker();
@@ -140,7 +141,7 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
     hand.moved = 0;
     hand.from.copy(hand.pinchAt);
     hand.since = 0;
-    hand.menu = hand.side === 'right' && busy();
+    hand.menu = busy();
     if (hand.closed || hand.menu || hand.grip.userData.weapon || hand.grip.userData.holding) return;
     // something small between your fingers, or nothing: then you pull yourself through the world
     if (near(hand.grip)) { hand.holds = true; grab(hand.grip, PINCH_REACH); }
@@ -148,7 +149,6 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
   }
 
   function endPinch(hand) {
-    if (hand.menu && hand.moved < 0.016 && hand.since < 0.7) hand.picks = true; // a short pinch without pulling
     hand.menu = false;
     hand.pinching = hand.pulls = false;
     if (hand.holds) {
@@ -186,30 +186,26 @@ export function makeRealHands({ renderer, player, head, grips, gripIn, grab, let
     hand.marker.show(hand.from, hand.pinchAt, seconds);
   }
 
+  let tapped = 0, away = true;
+  /** The tip of your right index finger on the palm of your open left hand. */
+  function tapPalm(seconds) {
+    tapped -= seconds;
+    const [left, right] = ['left', 'right'].map((side) => hands.find((hand) => hand.side === side && hand.grip.userData.isHand && hand.seen));
+    if (!left || !right || left.grip.userData.holding || left.grip.userData.weapon || right.grip.userData.holding || right.grip.userData.weapon) return;
+    const tip = at(right, JOINTS.index[3]), wrist = left.space.joints.wrist.position, middle = at(left, JOINTS.middle[0]);
+    const far = v1.lerpVectors(wrist, middle, 0.6).distanceTo(tip);
+    if (far > 0.09) away = true;
+    if (away && far < 0.038 && left.curl < 0.45 && right.index < 0.5 && tapped <= 0) { away = false; tapped = 0.7; opens(); }
+  }
+
   return {
     hands,
     /** Whether a side is a real hand right now. */
     isReal(side) { return hands.some((hand) => hand.side === side && hand.grip.userData.isHand); },
     of(side) { return hands.find((hand) => hand.side === side && hand.grip.userData.isHand) ?? null; },
-    /** What the right hand does with the wheel of the watch, in the form of a thumbstick. `drag` is how far you pull it up. */
-    wheel() {
-      const hand = this.of('right');
-      if (!hand) return null;
-      const stick = { x: 0, y: 0, trigger: !!hand.picks, drag: null, real: true };
-      hand.picks = false;
-      if (hand.pinching && hand.menu) {
-        v1.subVectors(hand.pinchAt, hand.from);
-        hand.moved = Math.max(hand.moved, v1.length());
-        gaze.set(0, 0, -1).applyQuaternion(head.quaternion);
-        const aside = v1.x * -gaze.z + v1.z * gaze.x; // to the right, seen from where you look
-        if (hand.moved > 0.012) stick.drag = hand.pinchAt.y - (hand.lastY ?? hand.pinchAt.y);
-        if (Math.abs(aside) > 0.05 && Math.abs(aside) > Math.abs(v1.y) * 1.6) { stick.x = Math.sign(aside); hand.from.copy(hand.pinchAt); }
-        hand.lastY = hand.pinchAt.y;
-      } else hand.lastY = null;
-      return stick;
-    },
     /** Call this first in every frame. */
     update(seconds) {
+      tapPalm(seconds);
       for (const hand of hands) {
         if (!hand.grip.userData.isHand) continue;
         hand.since = (hand.since ?? 0) + seconds;

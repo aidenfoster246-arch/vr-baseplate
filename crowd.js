@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 import { countModels } from './gashes.js?v=16';
+import { makeAnimal } from './animals.js?v=16';
 import { makeEnemy } from './enemy.js?v=16';
 import { PEOPLE } from './people.js?v=16';
+import { dress } from './avatar.js?v=16';
 import { getReady, isSending, sendPictures } from './smooth.js?v=16';
 
-// Everyone you fight. Nobody comes by himself: you pick them on your watch. Everything is in metres and seconds.
+// Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
 const STEPS_BACK = 8;         // how far away they start again after you were knocked out
 const PICKED_FROM = 4.5;      // how far away somebody you picked appears
@@ -52,14 +54,15 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
   let guest = null;           // the one who stands next to the menu. During the game he is hidden, so everything he needs stays ready
   let kills = 0;
 
-  const load = (person) => loader.loadAsync(`./models/enemies/${person.file}.glb`);
+  const load = (person) => loader.loadAsync(`./models/${person.animal ? 'animals' : 'enemies'}/${person.file}.glb`);
 
   /** Lines up his pictures for the graphics chip. */
   const lineUp = (gltf) => { sendPictures(gltf.scene); return gltf; };
 
-  function make({ person, gltf, size, player = false }) {
+  function make({ person, gltf, size, player = false, manner = 'fight' }) {
+    if (person.animal) return makeAnimal({ person, gltf, size: size ?? 0.92 + Math.random() * 0.16, gore, scene, renderer, blood, floorSize, hitPlayer, sound, effects });
     const own = person.height / NORMAL_HEIGHT;
-    return makeEnemy({ person, gltf: resize(gltf, (size ?? own) / own), size: size ?? own, player, gore, scene, renderer, blood, floorSize, you, hitPlayer, sound, effects });
+    return makeEnemy({ person, gltf: resize(gltf, (size ?? own) / own), size: size ?? own, player, manner, gore, scene, renderer, blood, floorSize, you, hitPlayer, sound, effects });
   }
 
   function bring(one, playerAt, angle, distance, head) {
@@ -109,7 +112,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     for (let i = 0; i < people.length; i++) {
       for (let j = i + 1; j < people.length; j++) {
         const one = people[i], other = people[j];
-        if (!one.isUp || !other.isUp) continue;
+        if (!one.isUp || !other.isUp || one.animal || other.animal) continue;
         look.subVectors(other.object.position, one.object.position).setY(0);
         const gap = look.length();
         const apart = one.person.boss || other.person.boss ? APART * 1.7 : APART;
@@ -140,10 +143,10 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     get coming() { return coming.length; },
     rehearse,
     /** Somebody you picked comes, right in front of you. Returns false if there are too many already. */
-    pick(person) {
+    pick(person, manner = 'fight') {
       if (people.length + coming.filter((one) => !one.player).length >= most(MOST)) return false;
       if (person.boss && [...people, ...coming].some((one) => one.person.boss)) return false; // one of him is enough
-      const one = { person, gltf: null };
+      const one = { person, manner, gltf: null };
       coming.push(one);
       load(person).then((gltf) => { if (coming.includes(one)) one.gltf = lineUp(gltf); }, (error) => {
         console.warn('He could not be loaded.', error);
@@ -152,10 +155,10 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
       return true;
     },
     /** Loads somebody who belongs to another player, or who is one. `ready(enemy)` is called when he is there. */
-    fetch(person, size, player, ready) {
-      const one = { person, size, player, ready, gltf: null };
+    fetch(person, size, player, ready, manner = 'fight', wear = 'none') {
+      const one = { person, size, player, manner, ready, gltf: null };
       coming.push(one);
-      load(person).then((gltf) => { if (coming.includes(one)) one.gltf = lineUp(gltf); }, (error) => {
+      load(person).then((gltf) => dress(gltf, wear)).then((gltf) => { if (coming.includes(one)) one.gltf = lineUp(gltf); }, (error) => {
         console.warn('Somebody could not be loaded.', error);
         if (coming.includes(one)) coming.splice(coming.indexOf(one), 1);
       });
@@ -196,11 +199,18 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
         });
       }
     },
+    /** Everybody who isn't another player goes away, also the bodies. */
+    sweep() {
+      coming.splice(0, coming.length, ...coming.filter((one) => one.ready));
+      let n = 0;
+      for (const one of [...people, ...bodies]) { if (one.puppet) continue; goes?.(one); this.dismiss(one); n += 1; }
+      return n;
+    },
     /** Sends them back a few steps, for example when you wake up after a knock-out. */
     stepBack(head) {
       head.getWorldPosition(look);
       const at = look.clone();
-      people.forEach((one, i) => { if (one.state !== 'dead' && !one.puppet) one.appear(at, headAngle(head) + 0.35 * i, STEPS_BACK); });
+      people.forEach((one, i) => { if (one.state !== 'dead' && !one.puppet && !one.animal && one.manner === 'fight') one.appear(at, headAngle(head) + 0.35 * i, STEPS_BACK); });
     },
     /** Stops you from walking through them. */
     keepOut(headAt, position) { for (const one of [...people, ...players]) one.keepOut(headAt, position); },
@@ -215,9 +225,9 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
         if (!one.gltf || !gore || isSending() || (!active && !one.ready)) continue; // first everything about him goes to the graphics chip
         coming.splice(coming.indexOf(one), 1);
         if (one.ready) { one.ready(make(one)); break; }                          // one at a time, so nothing stutters
-        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? BOSS_FROM : PICKED_FROM, head);
+        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? BOSS_FROM : one.person.animal === 'chicken' ? 1.9 : one.person.animal ? 3 : one.manner !== 'fight' ? 2.8 : PICKED_FROM, head);
         enemy.hide(true); // until everything about him is ready to be drawn
-        getReady(renderer, head, scene, enemy.object).then(() => enemy.hide(false));
+        getReady(renderer, head, scene, enemy.looks ?? enemy.object).then(() => enemy.hide(false));
         enemy.wait(one.person.boss ? 0.4 : 0.8);
         people.push(enemy);
         came?.(enemy);

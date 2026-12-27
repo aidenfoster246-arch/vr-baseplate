@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 import { makeWounds } from './blood.js?v=16';
 import { makePersonLookReal, patch } from './looks.js?v=16';
+import { LONG_ENOUGH, alongArm, bonesOf, copyLook, keepOnly, outfitFor, skinTone } from './avatar.js?v=16';
+import { makeGloves } from './guns.js?v=16';
+import { makeLimbs } from './limbs.js?v=16';
 import { handFrame } from './realhands.js?v=16';
 import { JOINTS } from './body.js?v=16';
 import { flightHits, frame, middleOf } from './reach.js?v=16';
@@ -35,7 +38,7 @@ const twistOf = (from, to, axis) => { // how far `from` has to turn around `axis
   return Math.atan2(v2.crossVectors(v3, v4).dot(axis), v3.dot(v4));
 };
 
-export function makeMe({ scene, renderer, head, grips, blood }) {
+export function makeMe({ scene, renderer, head, grips, blood, noise = () => {} }) {
   const root = new THREE.Group();
   root.visible = false;
   scene.add(root);
@@ -57,35 +60,30 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
   let phase = 0;
   let going = 0;                // 0: you stand, 1: your legs run
   let twist = 0;
+  let legless = false;
   const hips = new THREE.Vector3(), lastHips = new THREE.Vector3(), speed = new THREE.Vector3(), way = new THREE.Vector3(0, 0, 1);
   const eyes = new THREE.Vector3(), eyesTurn = new THREE.Quaternion(), front = new THREE.Vector3(), left = new THREE.Vector3();
   const capsules = [];
   const landed = new THREE.Vector3();
 
   new GLTFLoader().load('./models/me.glb', ({ scene: model, animations }) => {
-    const layers = [];
     model.traverse((part) => {
       if (part.isBone) bones[part.name] = part;
       if (!part.isSkinnedMesh) return;
       part.frustumCulled = false;
+      skeleton ??= part.skeleton;
       part.skeleton.bones.forEach((bone, i) => {
         restInverse[bone.name] = part.skeleton.boneInverses[i];
         rest[bone.name] = part.skeleton.boneInverses[i].clone().invert();
       });
       const look = part.material;
+      first[look.name] = part;
       if (look.name === 'Shadow') { // your head: you only see its shadow
         look.colorWrite = look.depthWrite = false;
         part.castShadow = true;
         return;
       }
-      if (look.name === 'Arms' || look.name === 'Clothes') layers.push({ mesh: part, cloth: look.name === 'Clothes' });
-      if (look.name === 'Skin' || look.name === 'Clothes') { // nothing hangs right in front of your eyes
-        patch(look, 'near', (shader) => {
-          shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', 'if (dot(vViewPosition, vViewPosition) < 0.026) discard;\n#include <map_fragment>');
-        });
-      }
     });
-    makePersonLookReal(model, 0.12);
     for (const name of Object.keys(rest)) {
       home[name] = new THREE.Vector3().setFromMatrixPosition(rest[name]);
       restTurn[name] = new THREE.Quaternion().setFromRotationMatrix(rest[name]);
@@ -106,7 +104,6 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     for (const name of Object.keys(poses.Open)) {
       if (/^(index|middle|ring|pinky|thumb)/.test(name)) fingers.push({ bone: bones[name], s: name.at(-1), name: name.split('_')[0], open: poses.Open[name], fist: poses.Fist[name], hold: poses.Hold[name], amount: 0 });
     }
-    const parts = [];
     const add = (bone, to, thick) => {
       const end = home[to];
       parts.push({ bone, from: home[bone].clone(), to: end.clone(), thick });
@@ -115,11 +112,72 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     for (const [bone, to, thick] of TRUNK) add(bone, to, thick);
     for (const s of ['l', 'r']) for (const [bone, to, thick] of PARTS) add(`${bone}_${s}`, `${to}_${s}`, thick);
     root.add(model);
-    soak = new Soak({ renderer, layers, bones, rest, parts, drip: (at) => blood().drop(at, v1.set(0, -0.1, 0), 0.0028) });
-    layers.forEach(({ mesh, cloth }, i) => wounds.paintOn(mesh.material, soak.layers[i].texture, cloth));
+    first.home = first.Arms.parent;
+    limbs = makeLimbs({
+      scene, skeleton, noise, tone: skinTone(first.Arms),
+      bleeds: (at, way_, much) => (much > 0.5 ? blood().spray(at, way_, way_, much, 'sever') : blood().drop(at, v1.copy(way_).multiplyScalar(0.6 + Math.random()), 0.003 + 0.003 * Math.random())),
+    });
+    for (const part of ['Arms', 'Clothes', 'Shoes', 'Skin', 'Shadow']) first[part].removeFromParent();
+    putOnClothes(null);
     ready = true;
+    if (waiting) { me.wear(waiting); waiting = null; }
     for (const [bone, thing] of worn) putOn(bone, thing);
   });
+
+  /**
+   * What you have on. `outfit` is what `outfitFor` made of somebody, or null for your own first clothes. Your arms are always your
+   * own, because they are made to be seen from close by, but they get the colour of his skin.
+   */
+  let shown = [];
+  function putOnClothes(outfit) {
+    for (const part of shown) { part.removeFromParent(); if (part.userData.made) part.geometry.dispose(); part.material.dispose(); part.customDepthMaterial?.dispose(); }
+    const again = (part, shape = part.geometry) => { const copy = new THREE.SkinnedMesh(shape, copyLook(part.material)); copy.bind(skeleton, part.bindMatrix); copy.frustumCulled = false; return copy; };
+    const mineTone = (firstTone ??= skinTone(first.Arms)), tone = outfit?.tone ?? mineTone, list = [];
+    // under a long sleeve there is no arm
+    let armShape = first.Arms.geometry;
+    if (outfit && outfit.sleeve > 0.35) {
+      const { position } = armShape.attributes, on = bonesOf(first.Arms);
+      armShape = new THREE.BufferGeometry();
+      for (const [name, values] of Object.entries(first.Arms.geometry.attributes)) armShape.setAttribute(name, values);
+      armShape.setIndex(first.Arms.geometry.index.clone());
+      keepOnly(armShape, (i) => {
+        const s = on[i].endsWith('_r') ? 'r' : 'l';
+        return !/arm|clavicle|spine/.test(on[i]) || alongArm(new THREE.Vector3().fromBufferAttribute(position, i), home[`upperarm_${s}`], home[`lowerarm_${s}`], home[`hand_${s}`]) > Math.min(outfit.sleeve, 1.97) - LONG_ENOUGH / 0.25;
+      });
+    }
+    const arms = again(first.Arms, armShape), neck = again(first.Skin), shadow = again(first.Shadow);
+    for (const part of [arms, neck]) part.material.color.setRGB(...tone.map((one, i) => clamp(one / mineTone[i], 0.12, 1.6)));
+    shadow.material.colorWrite = shadow.material.depthWrite = false;  // your head: you only see its shadow
+    list.push(arms, neck, ...(outfit ? outfit.parts : [again(first.Clothes), again(first.Shoes)]));
+    if (outfit) for (const part of outfit.parts) part.userData.made = true;
+    const layers = [];
+    for (const part of list) {
+      makePersonLookReal(part, 0.12);
+      const { name } = part.material;
+      if (name === 'Arms' || name === 'Clothes' || (name === 'Skin' && part !== neck)) layers.push({ mesh: part, cloth: name === 'Clothes' });
+      if (name === 'Skin' || name === 'Clothes') { // nothing hangs right in front of your eyes
+        patch(part.material, 'near', (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', 'if (dot(vViewPosition, vViewPosition) < 0.026) discard;\n#include <map_fragment>');
+        });
+      }
+    }
+    shadow.castShadow = true;
+    shown = [...list, shadow];
+    for (const part of shown) first.home.add(part);
+    soak?.dispose();
+    soak = new Soak({ renderer, layers, bones, rest, parts, drip: (at) => blood().drop(at, v1.set(0, -0.1, 0), 0.0028) });
+    layers.forEach(({ mesh, cloth }, i) => wounds.paintOn(mesh.material, soak.layers[i].texture, cloth));
+    limbs.cover(list.map((mesh) => ({
+      mesh,
+      shape: mesh === arms ? first.Arms.geometry : undefined,
+      muscle: mesh === arms ? 'arm' : mesh === neck ? null : 'leg',
+      only: /Clothes|Shoes/.test(mesh.material.name) ? 'cloth' : null,
+    })));
+    limbs.setTone(tone);
+  }
+  let gloves = null;
+  let skeleton = null, limbs = null, firstTone = null, waiting = null;
+  const first = {}, parts = [];
 
   /** Something you wear: it was made to fit your body in its rest pose, and moves along with one of your bones. */
   const worn = [];
@@ -169,7 +227,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     // your neck, and from there down to your hips. When you duck, you bend your back and your knees.
     const pivot = v3.set(0, -0.045, 0.080).multiplyScalar(size).applyQuaternion(eyesTurn).add(eyes);
     const low = Math.max(home.head.y * size - pivot.y, 0);
-    const lean = clamp(low * 1.15, 0, 0.95) + going * 0.10;
+    const lean = legless ? 0.12 : clamp(low * 1.15, 0, 0.95) + going * 0.10;
     q1.setFromAxisAngle(UP, yaw);
     q2.copy(q1).multiply(q3.setFromAxisAngle(v1.set(1, 0, 0), lean));         // how the hips are turned
     v1.subVectors(home.head, home.pelvis).multiplyScalar(size).applyQuaternion(q2);
@@ -419,7 +477,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
   function moveFingers(seconds) {
     for (const side of sides) {
       const data = side.grip?.userData;
-      side.real = !!(side.tracked && data.isHand && data.bends && !data.weapon && !data.holding);
+      side.real = !!(side.tracked && data.isHand && data.bends && !data.weapon && !data.holding && !gloves?.on);
       if (side.real) followFingers(side, data.bends, seconds);
     }
     for (const one of fingers) {
@@ -429,7 +487,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       const buttons = grip?.userData.gamepad?.buttons;
       const squeeze = buttons?.[1]?.value ?? 0, trigger = buttons?.[0]?.value ?? 0;
       const weapon = grip?.userData.weapon, holding = grip?.userData.holding;
-      const wanted = weapon ? 1 : holding ? 0.8 : one.name === 'index' ? Math.max(squeeze, trigger) : squeeze;
+      const wanted = weapon || gloves?.on ? 1 : holding ? 0.8 : one.name === 'index' ? Math.max(squeeze, trigger) : squeeze;
       one.amount = damp(one.amount, side.tracked ? wanted : 0.25, CLOSING_SPEED, seconds);
       q3.slerpQuaternions(one.open, holding || weapon ? one.hold : one.fist, one.amount);
       one.bone.quaternion.slerp(q3, Math.min(seconds * 24, 1));
@@ -437,6 +495,17 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
   }
 
   const me = {
+    get limbs() { return limbs; },
+    /** You are somebody else now: `gltf` is that person, with everything he wears. */
+    wear(gltf) {
+      if (!ready) { waiting = gltf; return; }
+      putOnClothes(gltf ? outfitFor(gltf, { arms: first.Arms, skeleton }) : null);
+    },
+    /** Boxing gloves on both hands, or off again. */
+    glove(yes) { if (ready) (gloves ??= makeGloves({ bones, rest, restInverse })).wear(yes); },
+    get gloved() { return !!gloves?.on; },
+    /** Everything you see of yourself. */
+    get shown() { return shown; },
     object: root, bones, wounds, sides, putOn,
     get ready() { return ready; },
     get soak() { return soak; },
@@ -463,6 +532,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
         side.gripTurn ??= new THREE.Quaternion();
         side.grip.getWorldQuaternion(side.gripTurn);
       }
+      legless = !!limbs && !limbs.has('leg_l') && !limbs.has('leg_r');
       moveTrunk(seconds, size);
       for (const side of sides) moveArm(side, seconds, size);
       moveKick(seconds, size);
@@ -471,6 +541,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
       moveFingers(seconds);
       root.updateMatrixWorld(true);
       soak.update(seconds);
+      limbs.update(seconds);
       started = true;
     },
     /** Where a controller is inside one of your hands, seen from the frame of that hand (see `handFrame`). */
@@ -503,7 +574,7 @@ export function makeMe({ scene, renderer, head, grips, blood }) {
     },
     /** Kicks with your right leg, as high as you look. Returns false when you are still kicking. */
     kick() {
-      if (!ready || kick.time < KICKS_FOR) return false;
+      if (!ready || kick.time < KICKS_FOR || !limbs.has('leg_r')) return false;
       kick.time = 0;
       kick.met.clear();
       kick.high = THREE.MathUtils.lerp(0.34, 1.22, smooth((v1.set(0, 0, -1).applyQuaternion(eyesTurn).y + 0.72) / 0.80));

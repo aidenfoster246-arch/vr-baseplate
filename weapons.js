@@ -20,11 +20,12 @@ const POINTING = new THREE.Quaternion()
   .setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2)
   .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
 const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0);
+const OUTWARD = new THREE.Vector3(0, 0, 1);
 const QUARTER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
 const FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
 
 /*
- * name, note: what the watch says about it
+ * name, note: what the menu says about it
  * mass:   how heavy it is, in kilograms: a heavy weapon follows your hand slowly, hangs down, and hits harder
  * middle: height of the point where it balances                handle: height of the middle of the handle
  * length: of the whole thing                                   safe: where the handle ends
@@ -66,7 +67,11 @@ export const KINDS = {
   chainsaw: { name: 'Chainsaw', note: 'trigger: it runs', mass: 4.6, middle: 0.30, handle: 0.075, length: 0.958, safe: 0.42, shift: 0.053, hurts: [[0.105, 0.47], [0.100, 0.93]], tip: [[0.075, 0.47], [0.075, 0.955]], deepest: 0.42, wound: 'saw', wide: 0.040, lies: 0.10, damage: 0.8, slice: 0.8, wait: 0.3, saw: true, twoHands: true, other: [-0.12, 0.33] },
   spear: { name: 'Spear', note: 'stab from far away', mass: 1.9, middle: 1.02, handle: 0.80, length: 1.92, safe: 1.66, hurts: [[0, 1.73], [0, 1.92]], tip: [[0, 1.0], [0, 1.92]], deepest: 1.15, wound: 'leaf', wide: 0.021, lies: 0.025, damage: 1.05, slice: 0.5, wait: 0.28, twoHands: true },
   scythe: { name: 'Scythe', note: 'hook it into them', mass: 2.4, middle: 1.05, handle: 0.42, length: 1.60, safe: 1.36, hurts: [[0.06, 1.50], [0.54, 1.545]], tip: [[0.06, 1.50], [0.55, 1.545]], deepest: 0.42, wound: 'knife', wide: 0.028, lies: 0.03, damage: 1.25, slice: 1.3, wait: 0.36, twoHands: true },
-  // what the Minotaur drops. It isn't on your watch
+  // it shoots (see guns.js). You can also hit somebody with it
+  glock: { name: 'Glock 19', note: 'trigger: shoot, A: reload', gun: true, mass: 0.86, middle: 0.078, handle: 0.060, length: 0.128, safe: 0.12, shift: 0.032, hurts: [[0.06, 0.112], [0.165, 0.112]], tip: [[0.06, 0.112], [0.165, 0.112]], deepest: 0.02, wound: 'blunt', wide: 0.012, lies: 0.015, fat: 0.012, damage: 0.4, slice: 0, wait: 0.4, blunt: true },
+  // you wear them on both hands (see guns.js), so this isn't a weapon that you hold
+  gloves: { name: 'Boxing gloves', note: 'on both hands', worn: true, mass: 0.4, middle: 0, handle: 0, length: 0.2, safe: 0.1, hurts: [[0, 0], [0, 0.1]], tip: [[0, 0], [0, 0.1]], deepest: 0, wound: 'blunt', wide: 0.04, lies: 0.06, damage: 0.5, slice: 0, wait: 0.3, blunt: true },
+  // what the Minotaur drops. It isn't in your menu
   minoaxe: { name: 'Minotaur axe', note: 'as big as you are', hidden: true, mass: 13, middle: 1.12, handle: 0.56, length: 1.78, safe: 1.06, hurts: [[0.20, 1.20], [0.33, 1.44]], tip: [[0, 0.9], [0, 1.78]], deepest: 0.16, wound: 'leaf', wide: 0.028, lies: 0.03, damage: 2.1, slice: 2.4, wait: 0.5, twoHands: true },
 };
 
@@ -278,7 +283,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
   /** A hand takes it. `by` is where along the weapon, and `stays` keeps it in an open hand until you squeeze it. */
   function hold(hand, by = null, stays = false) {
     if (!kind.twoHands) for (const one of [...hands]) release(one.hand); // you take it over from your other hand
-    let at = by ?? placeOf(hand);
+    let at = kind.gun ? 0 : by ?? placeOf(hand);
     if (hands.length) { // the second hand
       const first = hands[0].at;
       if (Math.abs(at - first) < 0.09) at = first + 0.09 < high - 0.03 ? first + 0.09 : first - 0.09;
@@ -292,7 +297,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     hand.attach(thing);
     // By the handle it always points out of your fist. Anywhere else you hold it the way you grabbed it.
     long.set(0, 1, 0).applyQuaternion(thing.quaternion);
-    const up = at < kind.safe - kind.handle || long.z < 0 ? 1 : -1;
+    const up = kind.gun || at < kind.safe - kind.handle || long.z < 0 ? 1 : -1;
     hands.push({ hand, at, up, stays });
     restart();
   }
@@ -371,6 +376,11 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
   function stayInHand(seconds) {
     const [first, second] = hands;
     wantedTurn.copy(POINTING);
+    if (kind.gun && first.hand.userData.aim) { // it points where your controller points
+      side.copy(first.hand.userData.aim).normalize();
+      long.set(0, 0, -1).addScaledVector(side, side.z).normalize();
+      wantedTurn.setFromRotationMatrix(basis.makeBasis(side, long, up.crossVectors(side, long)));
+    }
     if (first.up < 0) wantedTurn.multiply(FLIP);
     if (second) {
       // where the other hand is, seen from this one
@@ -446,6 +456,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     turn.copy(hand.quaternion).invert();
     thing.quaternion.copy(turn).multiply(weighs.turn);
     if (weapon.edges) thing.quaternion.multiply(change.setFromAxisAngle(UP, wrist(seconds, first)));
+    if (weapon.kick > 0.001) thing.quaternion.multiply(change.setFromAxisAngle(OUTWARD, weapon.kick)); // the recoil of a gun
     thing.position.subVectors(weighs.at, handAt).applyQuaternion(turn).add(side.set(0, -first.at, 0).applyQuaternion(thing.quaternion));
     if (weapon.throttle > 0) { // a running engine shakes
       thing.position.x += (Math.random() - 0.5) * 0.0035 * weapon.throttle;
@@ -610,6 +621,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     kind: name, title: kind.name, damage: kind.damage, slice: kind.slice, blunt: !!kind.blunt, spiky: !!kind.spiky, flat: !!kind.flat, saw: !!kind.saw, thick: kind.fat ?? 0, bladeWide: kind.wide,
     mass: kind.mass, heft: 0.72 + 0.23 * kind.mass ** 0.52, deepest: kind.deepest, wound: kind.wound,
     wait: kind.wait, object: thing, coat, path, point, hands, ball,
+    gun: !!kind.gun, kick: 0, shift: kind.shift ?? 0, handle: kind.handle,
     throttle: 0,      // how fast the engine runs, from 0 to 1
     get chain() { return chain; },
     stuck: null,      // what it is stuck in

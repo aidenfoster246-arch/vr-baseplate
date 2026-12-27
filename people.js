@@ -1,4 +1,4 @@
-// The 15 different enemies. `name` is on your watch, `health` is how much he can take, `speed` how quick he is, `power` how hard he punches,
+// The 15 different people. `name` is in the menu, `health` is how much he can take, `speed` how quick he is, `power` how hard he punches,
 // `height` is in metres and `girth` is how thick his body is (1 is normal).
 export const PEOPLE = [
   { file: '01', name: 'Drifter', grime: 1, health: 100, speed: 1.00, power: 1.00, height: 1.86, girth: 1.05 },
@@ -21,3 +21,11 @@ export const PEOPLE = [
 // The boss. `tough` is how much harder it is to cut something off him, and `snout` where his nose is, seen from his head.
 export const MINOTAUR = { file: '16', name: 'Minotaur', boss: true, grime: 0.2, health: 1300, speed: 1.00, power: 1.00, height: 2.604, girth: 1.22, tough: 3.4, snout: [0, -0.18, 0.36] };
 export const EVERYONE = [...PEOPLE, MINOTAUR];
+
+// Animals: they are made in animals.js. `height` is only for the menu.
+export const ANIMALS = [
+  { file: 'chicken', animal: 'chicken', name: 'Chicken', health: 30, speed: 1, power: 0, height: 1.86, girth: 1 },
+  { file: 'snake', animal: 'snake', name: 'Snake', health: 60, speed: 1, power: 0, height: 1.86, girth: 1 },
+];
+/** Everybody who can be sent to another player, in an order that never changes. */
+export const ANYONE = [...EVERYONE, ...ANIMALS];
