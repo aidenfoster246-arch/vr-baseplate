@@ -3,7 +3,8 @@ import * as THREE from 'three';
 // Wounds you can look into. There are 72 different models: slits, stabs, tears, holes, crushed skin, sawn gashes, wounds with
 // a rib or a bowel in them. Each one is laid over the skin or the clothes exactly where the weapon went in, follows the shape
 // of the body there, and moves along with it. Everything is in metres.
-export const MOST = 26;                  // how many one body can have; then the oldest one closes
+const SMALL = 16;                        // and as many small cuts
+export const MOST = 26 + SMALL;                  // how many one body can have; then the oldest one closes
 const AROUND = 18;                       // corners around a wound
 const RINGS = 8;                         // from the skin outside to the bottom
 const TUBES = 3, TUBE_LONG = 6, TUBE_ROUND = 5; // what lies in it: bowels, a rib
@@ -270,14 +271,16 @@ export class Gashes {
   add(kind, at, outward, line, half, wide, deep, place, holder) {
     if (!this.mesh) this.start(holder);
     const all = getModels();
+    const small = kind === 'graze';
     let list = all[kind] ?? all.cut;
     const open = half * wide;
-    if (/head/.test(place) && Math.random() < 0.8) list = all.skull;
+    if (small) list = all.cut;
+    else if (/head/.test(place) && Math.random() < 0.8) list = all.skull;
     else if (/spine_01|pelvis/.test(place) && open > 0.00022 && Math.random() < 0.6) list = all.belly;
     else if (/spine_0[23]/.test(place) && open > 0.00015 && Math.random() < 0.5) list = all.chest;
     const model = pick(list);
-    const slot = this.next % MOST;
-    this.next += 1;
+    const slot = small ? MOST - SMALL + (this.nextSmall = ((this.nextSmall ?? -1) + 1) % SMALL) : this.next % (MOST - SMALL);
+    if (!small) this.next += 1;
     const across = v2.crossVectors(outward, line).normalize().clone();
     const along = new THREE.Vector3().crossVectors(across, outward).normalize();
     const found = this.gather(at, half + 0.03);
@@ -313,7 +316,7 @@ export class Gashes {
     this.shade(start, outward);
     this.slots[slot] = { bone: place, middle: at.clone() };
     const shape = this.mesh.geometry;
-    shape.setDrawRange(0, Math.min(this.next, MOST) * getFaces().length);
+    shape.setDrawRange(0, (this.nextSmall === undefined ? Math.min(this.next, MOST - SMALL) : MOST) * getFaces().length);
     for (const attribute of Object.values(shape.attributes)) {
       attribute.addUpdateRange(start * attribute.itemSize, CORNERS * attribute.itemSize);
       attribute.needsUpdate = true;

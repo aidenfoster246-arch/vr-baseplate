@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeCoat } from './blood.js?v=15';
-import { Rope } from './rope.js?v=15';
+import { makeCoat } from './blood.js?v=16';
+import { Rope } from './rope.js?v=16';
 
 // The weapons, and how you pick them up, drop them and throw them. Everything is in metres.
 const REACH = 0.2;             // how close your hand must be to any part of it
@@ -64,7 +64,7 @@ export const KINDS = {
   spikebat: { name: 'Spiked bat', note: 'full of nails', mass: 1.3, middle: 0.62, handle: 0.125, length: 0.913, safe: 0.45, hurts: [[0, 0.54], [0, 0.89]], tip: [[0, 0.4], [0, 0.913]], deepest: 0.20, wound: 'blunt', wide: 0.035, lies: 0.045, fat: 0.045, damage: 1.15, slice: 0, wait: 0.28, blunt: true, spiky: true, twoHands: true },
   flail: { name: 'Chain mace', note: 'swing the ball around', mass: 1.1, middle: 0.24, handle: 0.12, length: 0.45, safe: 0.44, hurts: [[0, 0.40], [0, 0.44]], tip: [[0, 0.15], [0, 0.45]], deepest: 0.22, wound: 'blunt', wide: 0.017, lies: 0.02, fat: 0.088, damage: 1.45, slice: 0, wait: 0.3, blunt: true, spiky: true, twoHands: true, chain: { links: 8, gap: 0.0345, ball: 0.075, heavy: 14 } },
   chainsaw: { name: 'Chainsaw', note: 'trigger: it runs', mass: 4.6, middle: 0.30, handle: 0.075, length: 0.958, safe: 0.42, shift: 0.053, hurts: [[0.105, 0.47], [0.100, 0.93]], tip: [[0.075, 0.47], [0.075, 0.955]], deepest: 0.42, wound: 'saw', wide: 0.040, lies: 0.10, damage: 0.8, slice: 0.8, wait: 0.3, saw: true, twoHands: true, other: [-0.12, 0.33] },
-  spear: { name: 'Spear', note: 'stab from far away', mass: 1.9, middle: 1.02, handle: 0.80, length: 1.92, safe: 1.66, hurts: [[0, 1.73], [0, 1.92]], tip: [[0, 1.0], [0, 1.92]], deepest: 0.85, wound: 'leaf', wide: 0.021, lies: 0.025, damage: 1.05, slice: 0.5, wait: 0.28, twoHands: true },
+  spear: { name: 'Spear', note: 'stab from far away', mass: 1.9, middle: 1.02, handle: 0.80, length: 1.92, safe: 1.66, hurts: [[0, 1.73], [0, 1.92]], tip: [[0, 1.0], [0, 1.92]], deepest: 1.15, wound: 'leaf', wide: 0.021, lies: 0.025, damage: 1.05, slice: 0.5, wait: 0.28, twoHands: true },
   scythe: { name: 'Scythe', note: 'hook it into them', mass: 2.4, middle: 1.05, handle: 0.42, length: 1.60, safe: 1.36, hurts: [[0.06, 1.50], [0.54, 1.545]], tip: [[0.06, 1.50], [0.55, 1.545]], deepest: 0.42, wound: 'knife', wide: 0.028, lies: 0.03, damage: 1.25, slice: 1.3, wait: 0.36, twoHands: true },
   // what the Minotaur drops. It isn't on your watch
   minoaxe: { name: 'Minotaur axe', note: 'as big as you are', hidden: true, mass: 13, middle: 1.12, handle: 0.56, length: 1.78, safe: 1.06, hurts: [[0.20, 1.20], [0.33, 1.44]], tip: [[0, 0.9], [0, 1.78]], deepest: 0.16, wound: 'leaf', wide: 0.028, lies: 0.03, damage: 2.1, slice: 2.4, wait: 0.5, twoHands: true },
@@ -139,6 +139,28 @@ export function makeWeapons(scene, player, floorSize, meets = null) {
     /** Weapons that are left in somebody move along with him. */
     settle() { for (const weapon of weapons) weapon.settle(); },
   };
+}
+
+/** Everybody who hangs on one blade. The first one is who it went into first. */
+export class Skewer {
+  constructor(weapon) { this.weapon = weapon; this.all = []; }
+  add(one) { this.all.push(one); }
+  drop(one) {
+    this.all = this.all.filter((other) => other !== one);
+    if (!this.all.length && this.weapon.stuck === this) this.weapon.stuck = null;
+    else if (this.left && this.all[0].tied) this.all[0].tied = false;
+  }
+  has(enemy) { return this.all.some((one) => one.hold.owner === enemy); }
+  get chop() { return this.all[0].chop; }
+  get left() { return !!this.all[0]?.left; }
+  get bone() { return this.all[0].bone; }
+  get boneName() { return this.all[0].boneName; }
+  get hold() { return this.all[0].hold; }
+  get deepest() { return Math.max(...this.all.map((one) => one.deepest)); }
+  get through() { return this.all.some((one) => one.through); }
+  update(seconds, blade) { for (const one of [...this.all]) one.update(seconds, blade); }
+  leave(left) { this.all.forEach((one, i) => one.leave(left, left && i > 0)); }
+  free() { for (const one of [...this.all]) one.free(); }
 }
 
 function makeWeapon(name, load, scene, player, floorSize, meets = null) {
@@ -419,6 +441,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
       weighs.at.addScaledVector(weighs.going, step);
     }
     if (meets && !weapon.stuck && weapon.passing <= 0) lean(seconds, first);
+    weapon.pushes.subVectors(handAt, weighs.at).applyQuaternion(player.quaternion);
     // back to how it lies in the hand
     turn.copy(hand.quaternion).invert();
     thing.quaternion.copy(turn).multiply(weighs.turn);
@@ -594,6 +617,7 @@ function makeWeapon(name, load, scene, player, floorSize, meets = null) {
     dripping: 0,      // seconds it still drips
     passing: 0,       // seconds it still goes on through what it just cut
     leans: 0,         // more than 0: it lies against something
+    pushes: new THREE.Vector3(), // how far your hand is ahead of it, because something is in its way
     knocks: 0,        // more than 0: its handle just hit somebody
     bounced: 0,       // more than 0: it just bounced off something, so it doesn't cut
     swished: 0,       // seconds since you heard it go through the air

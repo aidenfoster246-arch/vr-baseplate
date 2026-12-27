@@ -56,16 +56,18 @@ export function cutMesh(mesh, beyond, bone, point, way, edge, split = null) {
   const { room } = mesh.userData;
   const used = room.used;
   const here_ = bone instanceof Set ? bone : new Set([bone]);
+  const which = new Uint8Array(mesh.skeleton.bones.length);   // 1: the bone that is cut, 2: past the cut
+  for (const n of beyond) which[n] = 2;
+  for (const n of here_) which[n] = 1;
   const side = new Float32Array(used + SPARE).fill(-1);
   let any = false;
   for (let i = 0; i < used; i++) {
     let far = 0;
     let here = 0;
     for (let k = i * 4; k < i * 4 + 4; k++) {
-      const weight = weights.array[k] * one;
-      if (weight <= 0) continue;
-      if (here_.has(joints[k])) here += weight;
-      else if (beyond.has(joints[k])) far += weight;
+      const kind = which[joints[k]];
+      if (kind === 1) here += weights.array[k] * one;
+      else if (kind === 2) far += weights.array[k] * one;
     }
     if (far + here < 0.35) continue;
     const distance = (at[i * 3] - point.x) * way.x + (at[i * 3 + 1] - point.y) * way.y + (at[i * 3 + 2] - point.z) * way.z;
@@ -100,25 +102,29 @@ export function cutMesh(mesh, beyond, bone, point, way, edge, split = null) {
     }
     return n;
   };
+  // what stays is moved up in the same list, so nothing has to be copied
+  let keep = 0;
   for (let k = 0; k < total; k += 3) {
-    const three = [index[k], index[k + 1], index[k + 2]];
-    const over = three.filter((i) => side[i] > 0).length;
-    if (over === 0) stay.push(...three);
-    else if (over === 3) off.push(...three);
+    const x = index[k], y = index[k + 1], z = index[k + 2];
+    const over = (side[x] > 0 ? 1 : 0) + (side[y] > 0 ? 1 : 0) + (side[z] > 0 ? 1 : 0);
+    if (over === 0) { index[keep] = x; index[keep + 1] = y; index[keep + 2] = z; keep += 3; }
+    else if (over === 3) off.push(x, y, z);
     else {
       // turn it so the corner that is alone comes first
-      const alone = three.findIndex((i) => (side[i] > 0) === (over === 1));
-      const [p, q, r] = [three[alone], three[(alone + 1) % 3], three[(alone + 2) % 3]];
-      const [tip, rest] = over === 1 ? [off, stay] : [stay, off];
-      const pq = corner(p, q, over === 1 ? 1 : 0), pr = corner(p, r, over === 1 ? 1 : 0);
+      const lone = over === 1;
+      const [p, q, r] = (side[x] > 0) === lone ? [x, y, z] : (side[y] > 0) === lone ? [y, z, x] : [z, x, y];
+      const [tip, rest] = lone ? [off, stay] : [stay, off];
+      const pq = corner(p, q, lone ? 1 : 0), pr = corner(p, r, lone ? 1 : 0);
       tip.push(p, pq, pr);
-      const qp = split ? corner(p, q, over === 1 ? 0 : 1) : pq, rp = split ? corner(p, r, over === 1 ? 0 : 1) : pr;
+      const qp = split ? corner(p, q, lone ? 0 : 1) : pq, rp = split ? corner(p, r, lone ? 0 : 1) : pr;
       rest.push(qp, q, r, qp, r, rp);
     }
   }
   if (split) {
     // every half only listens to its own bones from now on
     const lower = new Set([...here_, split.below]);
+    for (let n = 0; n < keep; n++) stay.push(index[n]);
+    keep = 0;
     for (const i of new Set([...stay, ...off])) {
       const far = side[i] > 0;
       for (let k = i * 4; k < i * 4 + 4; k++) {
@@ -134,9 +140,9 @@ export function cutMesh(mesh, beyond, bone, point, way, edge, split = null) {
     }
     for (const attribute of [shape.attributes.skinIndex]) { attribute.clearUpdateRanges(); attribute.needsUpdate = true; }
   } else {
-    if (stay.length > index.length) stay.length = index.length;
-    index.set(stay);
-    shape.setDrawRange(0, stay.length);
+    if (keep + stay.length > index.length) stay.length = index.length - keep;
+    index.set(stay, keep);
+    shape.setDrawRange(0, keep + stay.length);
   }
   shape.index.needsUpdate = true;
   const added = room.used - used;

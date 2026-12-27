@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=15';
-import { makeNet } from './net.js?v=15';
-import { EVERYONE, PEOPLE } from './people.js?v=15';
-import { KINDS } from './weapons.js?v=15';
+import { JOINTS } from './body.js?v=16';
+import { makeNet } from './net.js?v=16';
+import { EVERYONE, PEOPLE } from './people.js?v=16';
+import { KINDS } from './weapons.js?v=16';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -359,11 +359,11 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   /** Everything you hold: with your hands, and with a weapon that is stuck in somebody. */
   function myHolds() {
     const list = grips.map((grip) => grip.userData.holding ?? null);
-    for (const weapon of weapons.all.slice(0, 2)) list.push(weapon.stuck && !weapon.stuck.left ? weapon.stuck.hold : null);
-    while (list.length < 4) list.push(null);
-    return list;
+    for (const weapon of weapons.all.slice(0, 2)) list.push(...(weapon.stuck && !weapon.stuck.left ? weapon.stuck.all.map((one) => one.hold) : []));
+    list.length = 4;                 // no more than this are told to the others
+    return Array.from(list, (one) => one ?? null);
   }
-  const told = [null, null, null, null];
+  const told = new Array(4).fill(null);
   function tellHolds() {
     myHolds().forEach((hold, i) => {
       let what = null;

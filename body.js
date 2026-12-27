@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TABLE } from './weapons.js?v=15';
+import { TABLE } from './weapons.js?v=16';
 
 // Physics for bodies: joints that pull on each other, fall, and can be grabbed. Everything is in metres and seconds.
 const GRAVITY = 9.8;

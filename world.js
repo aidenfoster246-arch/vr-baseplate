@@ -154,28 +154,28 @@ export function makeWorld(scene, renderer, size) {
 
   /** Keeps the shadows around a point. It moves in small steps so shadow edges don't shimmer. */
   world.follow = (point) => {
-    if (world.level === 2 && ++frame % 2) renderer.shadowMap.needsUpdate = true; // every other frame
+    if (world.level >= 2 && ++frame % world.level === 0) renderer.shadowMap.needsUpdate = true; // every second or third picture
     sun.target.position.set(Math.round(point.x / step) * step, 0, Math.round(point.z / step) * step);
     sun.position.copy(sun.target.position).addScaledVector(SUN, 18);
     sky.position.set(point.x, 0, point.z);
   };
   world.sun = sun;
 
-  /** Makes the shadows and the ground simpler, for when the headset can't keep up. 0 is the best, 3 the simplest. */
+  /**
+   * Makes the shadows simpler, for when the headset can't keep up. 0 is the best, 3 the simplest. It never changes how anything is
+   * lit: then every shader would have to be made again, and the game would freeze for a second.
+   */
   let frame = 0;
   world.setDetail = (level) => {
-    sun.shadow.mapSize.setScalar(level > 0 ? 1024 : 2048);
-    sun.shadow.map?.dispose();
-    sun.shadow.map = null;
+    const wide = level > 0 ? 1024 : 2048;
+    if (sun.shadow.mapSize.x !== wide) {
+      sun.shadow.mapSize.setScalar(wide);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
     world.level = level;
     renderer.shadowMap.autoUpdate = level < 2;
     renderer.shadowMap.needsUpdate = true;
-    if (level > 1) {
-      concrete.normalMap = concrete.roughnessMap = null;
-      concrete.roughness = 0.85;
-      concrete.needsUpdate = true;
-    }
-    if (level > 2) sun.castShadow = false;
   };
   world.level = 0;
   return world;

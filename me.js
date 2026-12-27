@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeWounds } from './blood.js?v=15';
-import { makePersonLookReal, patch } from './looks.js?v=15';
-import { handFrame } from './realhands.js?v=15';
-import { JOINTS } from './body.js?v=15';
-import { flightHits, frame, middleOf } from './reach.js?v=15';
-import { Soak } from './soak.js?v=15';
+import { makeWounds } from './blood.js?v=16';
+import { makePersonLookReal, patch } from './looks.js?v=16';
+import { handFrame } from './realhands.js?v=16';
+import { JOINTS } from './body.js?v=16';
+import { flightHits, frame, middleOf } from './reach.js?v=16';
+import { Soak } from './soak.js?v=16';
 
 // Your own body. Your head and your hands say where it is, and the rest follows: shoulders, elbows, back, hips and legs.
 // Everything is in metres.

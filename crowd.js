@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=15';
-import { makeEnemy } from './enemy.js?v=15';
-import { PEOPLE } from './people.js?v=15';
+import { countModels } from './gashes.js?v=16';
+import { makeEnemy } from './enemy.js?v=16';
+import { PEOPLE } from './people.js?v=16';
+import { getReady, isSending, sendPictures } from './smooth.js?v=16';
 
 // Everyone you fight. Nobody comes by himself: you pick them on your watch. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -38,9 +39,8 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
   const loader = new GLTFLoader();
   countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
-  loader.loadAsync('./models/gore.glb').then(({ scene: models }) => { gore = models; });
+  loader.loadAsync('./models/gore.glb').then(({ scene: models }) => { gore = sendPictures(models); });
   const bodies = [];          // the ones that are lying on the floor
-  const pictures = [];        // pictures that still have to go to the graphics chip, one per frame so nothing stutters
   const people = [];          // everyone who is alive
   const players = [];         // the other players, when you play together
   const broken = [];          // something went wrong with these
@@ -51,22 +51,53 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
   const load = (person) => loader.loadAsync(`./models/enemies/${person.file}.glb`);
 
   /** Lines up his pictures for the graphics chip. */
-  function lineUp(gltf) {
-    gltf.scene.traverse((part) => {
-      if (part.isMesh) for (const value of Object.values(part.material)) if (value?.isTexture) pictures.push(value);
-    });
-    return gltf;
-  }
+  const lineUp = (gltf) => { sendPictures(gltf.scene); return gltf; };
 
   function make({ person, gltf, size, player = false }) {
     const own = person.height / NORMAL_HEIGHT;
     return makeEnemy({ person, gltf: resize(gltf, (size ?? own) / own), size: size ?? own, player, gore, scene, renderer, blood, floorSize, you, hitPlayer, sound, effects });
   }
 
-  function bring(one, playerAt, angle, distance) {
+  function bring(one, playerAt, angle, distance, head) {
     const enemy = make(one);
+    enemy.warm();
     enemy.appear(playerAt, angle, distance);
     return enemy;
+  }
+
+  /**
+   * A rehearsal, while you are still at the menu: somebody nobody sees loses his head and his arm, is stabbed and is cut in half.
+   * The browser learns that code now, so it is quick when it really happens.
+   */
+  let rehearsed = false;
+  async function rehearse() {
+    if (rehearsed) return;
+    rehearsed = true;
+    const nothing = () => {};
+    const dry = Object.fromEntries(Object.keys(blood).map((key) => [key, typeof blood[key] === 'function' ? nothing : blood[key]]));
+    try {
+      for (const kind of [0, 1]) {
+        const person = PEOPLE[kind];
+        const gltf = await load(person);
+        const one = makeEnemy({ person, gltf, gore, scene, renderer, blood: dry, floorSize, you: null, hitPlayer: nothing });
+        one.hide(true);
+        const at = new THREE.Vector3(0, 1.7, 40), way = new THREE.Vector3(1, 1, 0), wait = () => new Promise((done) => setTimeout(done, 30));
+        one.appear(at, 0, 3);
+        const run = (n) => { for (let i = 0; i < n; i++) one.update(1 / 72, at, true); };
+        run(20);
+        await wait();
+        for (const bone of kind ? ['calf_l', 'hand_r', 'neck_01'] : ['neck_01', 'upperarm_l', 'thigh_r']) {
+          one.sever(bone, null, way.clone());
+          await wait();
+          run(12);
+          await wait();
+        }
+        one.halve('spine_02', one.object.position.clone().setY(1.15), new THREE.Vector3(0, 1, 0), way.clone());
+        run(12);
+        one.remove();
+        await wait();
+      }
+    } catch (error) { console.warn('The rehearsal did not work.', error); }
   }
 
   /** They don't walk through each other. */
@@ -103,6 +134,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     get kills() { return kills; },
     get gore() { return gore; },
     get coming() { return coming.length; },
+    rehearse,
     /** Somebody you picked comes, right in front of you. Returns false if there are too many already. */
     pick(person) {
       if (people.length + coming.filter((one) => !one.player).length >= most(MOST)) return false;
@@ -140,7 +172,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     },
     /** Everyone goes away. This is how the game starts. */
     clear() {
-      coming.length = pictures.length = 0;
+      coming.length = 0;
       for (const one of [...people.splice(0), ...bodies.splice(0), ...players.splice(0)]) { goes?.(one); one.remove(); }
       spot = null;
       guest?.hide(true);
@@ -169,19 +201,19 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
     /** Stops you from walking through them. */
     keepOut(headAt, position) { for (const one of [...people, ...players]) one.keepOut(headAt, position); },
     update(seconds, head, headAt, active) {
-      if (pictures.length) renderer.initTexture(pictures.shift());
-
       if (visitor?.gltf && gore) {
-        guest = bring(visitor, spot?.at ?? headAt, spot?.angle ?? 0, spot?.distance ?? 9);
+        guest = bring(visitor, spot?.at ?? headAt, spot?.angle ?? 0, spot?.distance ?? 9, head);
         guest.hide(!spot);
         visitor = null;
       }
       if (spot) guest?.update(seconds, headAt, false);
       for (const one of [...coming]) {
-        if (!one.gltf || !gore || pictures.length || (!active && !one.ready)) continue; // first everything about him goes to the graphics chip
+        if (!one.gltf || !gore || isSending() || (!active && !one.ready)) continue; // first everything about him goes to the graphics chip
         coming.splice(coming.indexOf(one), 1);
         if (one.ready) { one.ready(make(one)); break; }                          // one at a time, so nothing stutters
-        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? BOSS_FROM : PICKED_FROM);
+        const enemy = bring(one, headAt, headAngle(head) + (Math.random() - 0.5) * 0.5 + (people.length ? 0.4 : 0), one.person.boss ? BOSS_FROM : PICKED_FROM, head);
+        enemy.hide(true); // until everything about him is ready to be drawn
+        getReady(renderer, head, scene, enemy.object).then(() => enemy.hide(false));
         enemy.wait(one.person.boss ? 0.4 : 0.8);
         people.push(enemy);
         came?.(enemy);

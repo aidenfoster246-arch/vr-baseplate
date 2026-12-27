@@ -1,18 +1,19 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=15';
-import { makeCrowd } from './crowd.js?v=15';
-import { makeHands } from './hands.js?v=15';
-import { makeHealth } from './health.js?v=15';
-import { makeMe } from './me.js?v=15';
-import { makeOnline } from './online.js?v=15';
-import { EDGE_TURNED } from './enemy.js?v=15';
-import { EVERYONE } from './people.js?v=15';
-import { makeRealHands } from './realhands.js?v=15';
-import { makeSound } from './sound.js?v=15';
-import { makeSparks } from './sparks.js?v=15';
-import { makeWatch } from './watch.js?v=15';
-import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=15';
-import { SUN, makeWorld } from './world.js?v=15';
+import { makeBlood } from './blood.js?v=16';
+import { makeCrowd } from './crowd.js?v=16';
+import { makeHands } from './hands.js?v=16';
+import { makeHealth } from './health.js?v=16';
+import { makeMe } from './me.js?v=16';
+import { makeOnline } from './online.js?v=16';
+import { EDGE_TURNED } from './enemy.js?v=16';
+import { EVERYONE } from './people.js?v=16';
+import { makeRealHands } from './realhands.js?v=16';
+import { drawOnce, sendNext } from './smooth.js?v=16';
+import { makeSound } from './sound.js?v=16';
+import { makeSparks } from './sparks.js?v=16';
+import { makeWatch } from './watch.js?v=16';
+import { KINDS, crossing, edgeFirst, keepOffTable, makeWeapons } from './weapons.js?v=16';
+import { SUN, makeWorld } from './world.js?v=16';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -26,7 +27,8 @@ const EDGE_DISTANCE = 0.3;    // stop this far from the edge
 const TABLE_GAP = 0.16;       // how close you can walk to the table
 const BODY_REACH = 0.07;      // how close your hand must be to an enemy to grab him
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.debug.checkShaderErrors = location.hostname === 'localhost'; // asking for errors makes every new shader wait
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor'); // you are your real height
 document.body.prepend(renderer.domElement);
@@ -173,7 +175,7 @@ function runsInto(weapon, a, b, fat, list, line) {
   path.speedAt(path.to, swingSpeed);
   const quick = swingSpeed.length();
   swingWay.subVectors(path.to, path.from).normalize();
-  const thrusts = quick > 0.25 && swingSpeed.dot(weapon.point === path ? swingWay : swingWay.subVectors(weapon.point.to, weapon.point.from).normalize()) > quick * 0.55;
+  const thrusts = quick > (weapon.blunt ? 0.25 : 0.05) && swingSpeed.dot(weapon.point === path ? swingWay : swingWay.subVectors(weapon.point.to, weapon.point.from).normalize()) > quick * (quick < 0.4 ? 0.75 : 0.55);
   const cuts = !weapon.blunt && ((quick > 1.2 && edgeFirst(path, weapon, swingSpeed, EDGE_TURNED)) || weapon.throttle > 0.4);
   for (const one of [...crowd.people, ...crowd.players, ...crowd.bodies]) one.contacts(a, b, fat, list, met);
   if (thrusts || cuts) for (let i = list.length - 1; i >= 0; i--) if (!list[i].metal && (thrusts || offLine(list[i].at, path.from, path.to) < 0.34)) list.splice(i, 1); // it goes in, but its handle doesn't
@@ -362,6 +364,10 @@ function fight(seconds) {
       weapon.stuck.update(seconds, weapon.stuck.chop ? weapon.bite : weapon.point);
       weapon.dripping = 6;
       for (const { hand: grip } of weapon.hands) if (Math.random() < seconds * 9) buzz(grip, 0.25, 40);
+      if (weapon.stuck && !weapon.stuck.chop && weapon.hands.length) { // push on, and it goes into the next one too
+        const power = attack((target) => target.pierce(weapon));
+        if (power > 0) for (const { hand: grip } of weapon.hands) buzz(grip, 0.5 + 0.5 * power, 110);
+      }
     } else if (weapon.dangerous && weapon.cooling <= 0) {
       const power = attack((target) => target.hitWith(weapon.path, weapon));
       if (power > 0) {
@@ -371,6 +377,10 @@ function fight(seconds) {
         weapon.chain?.rope.bounce();
         for (const { hand: grip } of weapon.hands) buzz(grip, 0.5 + 0.5 * power, weapon.blunt ? 140 : 90);
       }
+    }
+    // Every touch of a sharp blade leaves a cut
+    if (weapon.hands.length && !weapon.leaving && !weapon.blunt) {
+      for (const one of [...crowd.people, ...crowd.players, ...crowd.bodies]) if (one.touch(weapon)) { weapon.dripping = Math.max(weapon.dripping, 2); for (const { hand: grip } of weapon.hands) buzz(grip, 0.3, 40); }
     }
     // A sharp blade on his throat: draw it across, and it opens.
     if (weapon.hands.length && !weapon.stuck && !weapon.blunt && weapon.slice > 0.3) {
@@ -537,8 +547,22 @@ function stayFast(delta) {
   steady.frames = steady.time = 0;
 }
 
+/** Draws everything that only appears later (wounds, raw flesh, a weapon) once, so nothing has to be prepared during the fight. */
+let warm = false;
+function warmUp() {
+  if (warm || !crowd.gore) return;
+  warm = true;
+  blood.warmUp();
+  sparks.warmUp();
+  drawOnce(renderer, head, scene, [crowd.gore.clone()]);
+  renderer.compile(scene, head);
+  crowd.rehearse();
+}
+
 let last = 0;
 renderer.setAnimationLoop((time) => {
+  sendNext(renderer);
+  warmUp();
   const seconds = Math.min((time - last) / 1000, 0.1);
   stayFast((time - last) / 1000);
   last = time;

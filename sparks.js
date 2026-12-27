@@ -80,6 +80,8 @@ export function makeSparks(scene) {
         one.sprite.visible = true;
       }
     },
+    /** Shows everything once below the ground, so it is ready. */
+    warmUp() { this.burst(places_.set(0, -3, 0).clone(), wide.set(0, 0, 0).clone(), 0.1); this.dust(0, -3, 0.1); },
     /** `eyes` is where you look from. */
     update(seconds, eyes) {
       if (flash.visible) {
