@@ -554,7 +554,8 @@ function warmUp() {
   warm = true;
   blood.warmUp();
   sparks.warmUp();
-  drawOnce(renderer, head, scene, [crowd.gore.clone()]);
+  const bone = crowd.gore.getObjectByName('Vertebra');
+  drawOnce(renderer, head, scene, [crowd.gore.clone(), new THREE.InstancedMesh(bone.geometry, bone.material, 1)]);
   renderer.compile(scene, head);
   crowd.rehearse();
 }

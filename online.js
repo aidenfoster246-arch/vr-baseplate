@@ -17,7 +17,7 @@ const REMEMBERS = 90;           // the wounds a newcomer still gets to see on so
 const KIND_LIST = Object.keys(KINDS);
 const STATES = ['waiting', 'hunting', 'punching', 'hurt', 'down', 'rising', 'crawling', 'dying', 'dead'];
 const STAYS = /^(wound|sever|halve|chop|breakBone|dent|change|soak_mark)$/; // what somebody who comes later also has to know
-const DECIDES = /^(dying|breakBone|tear)$/;                                    // what only his own headset can decide
+const DECIDES = /^(dying|breakBone|tear|lame)$/;                                    // what only his own headset can decide
 const UP = new THREE.Vector3(0, 1, 0);
 
 const short = (x) => Math.round(x * 1e4) / 1e4;
@@ -36,7 +36,7 @@ function unpack(x) {
 // With a ? it can be left out.
 const TAKES = Object.entries({
   spray: 'vvvns?', chunks: 'vvvnn?n?', soak_mark: 'vvvnnn?', soak_stream: 'vvnn', soak_soakFrom: 'ovvvnn', wound: 'novvvnnnnbs?', dent: 'vvnn', bleed: 'ovvvnnn',
-  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvv', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', dying: 'bnno?v?v?',
+  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', dying: 'bnno?v?v?',
   '!hurt': 'onvnb?n?', '!kicked': 'ovn', '!shove': 'ovn', '!vital': 's', '!breakBone': 'sv?', noise: 'svnn', pound: 'vnn', '!lose': 'n', '!pulledOut': 'n', '!bleedOut': 'bno?v?v?', '!holdOnto': 'ovvon',
 }).reduce((all, [what, types]) => all.set(what, types.match(/.\??/g)), new Map());
 const isId = (x) => Number.isInteger(x) && x > 0 && x < 65536;

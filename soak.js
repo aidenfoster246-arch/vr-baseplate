@@ -24,7 +24,7 @@ float bloodNoise(vec3 x) {
 
 /*
  * The body is drawn flat, the way its skin or clothes are laid out in the picture, so a mark lands on the right spot.
- * red: soaked in      green: thick blood on top      blue: how fresh it is
+ * red: soaked in      green: thick blood on top      blue: how fresh it is      alpha: bruises
  */
 const brush = new THREE.ShaderMaterial({
   glslVersion: THREE.GLSL3,
@@ -58,6 +58,7 @@ ${NOISE}
 void main() {
   float coarse = bloodNoise(vPlace * 48.0) - 0.5, fine = bloodNoise(vPlace * 170.0) - 0.5;
   vec3 blood = vec3(0.0);
+  float bruise = 0.0;
   for (int i = 0; i < ${BRUSHES}; i++) {
     if (i >= count) break;
     vec3 a = marksFrom[i].xyz, ab = marksTo[i].xyz - a, outward = marksOut[i].xyz;
@@ -67,6 +68,10 @@ void main() {
     float depth = dot(d, outward);
     if (abs(depth) > 0.04 + wide || dot(vFacing, outward) < -0.15) continue; // that is the other side of him
     d -= outward * depth;
+    if (onTop > 1.5) { // a bruise: dark in the middle, with an uneven edge. Only on skin
+      bruise = max(bruise, (1.0 - cloth) * amount * (1.0 - smoothstep(0.12, 1.0, length(d) / wide + coarse * 0.55 + fine * 0.2)));
+      continue;
+    }
     // Cloth pulls blood in, so a mark gets wider there. On skin it stays a thin film.
     float reach = wide * mix(mix(0.55, 1.0, onTop), mix(1.0, 1.45, onTop), cloth);
     float far = length(d) / reach;
@@ -76,7 +81,7 @@ void main() {
     blood.g = max(blood.g, onTop * amount * (1.0 - smoothstep(0.55, 1.05, top)));
     blood.b = max(blood.b, step(0.02, into));
   }
-  result = vec4(blood, 1.0);
+  result = vec4(blood, bruise);
 }`,
   blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
   depthTest: false, depthWrite: false, side: THREE.DoubleSide,
@@ -158,7 +163,7 @@ export class Soak {
       flat.morphTargetInfluences = mesh.morphTargetInfluences?.map(() => 0); // the flat drawing has no expressions
       const picture = newPicture();
       picture.scissorTest = false;
-      drawInto(renderer, picture, () => { renderer.setClearColor(0x000000, 1); renderer.clear(true, false, false); });
+      drawInto(renderer, picture, () => { renderer.setClearColor(0x000000, 0); renderer.clear(true, false, false); });
       return { mesh, flat, cloth: cloth ? 1 : 0, picture, texture: { value: picture.texture }, boxes: whereIsWhat(mesh) };
     });
     this.waiting = [];        // marks that still have to be painted

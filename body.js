@@ -5,7 +5,7 @@ import { TABLE } from './weapons.js?v=16';
 const GRAVITY = 9.8;
 const STEP = 1 / 90;
 const ROUNDS = 7;              // how often the joints are pulled straight in every step
-const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), v5 = new THREE.Vector3();
 const m1 = new THREE.Matrix4();
 const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion();
 
@@ -40,6 +40,8 @@ export class Body {
     this.light = 1;           // less than 1: he is easier to lift
     this.broken = {};         // 'l' and 'r' arms and legs that bend every way: { arm_l: true, leg_r: true }
     this.halved = false;
+    this.inner = false;       // he only moves himself: muscles can't lift a whole body off the floor
+    this.bumps = [];          // joints that hit something hard: { name, speed, table, way }
     this.folded = false;      // his hands are at his own throat, so his elbows point down and to the front
     this.turns = Object.fromEntries(ORDER.map((name) => [name, new THREE.Quaternion()]));
     for (const [name, bone, thick, weight] of JOINTS) {
@@ -145,24 +147,45 @@ export class Body {
   }
 
   step(muscle, floor) {
-    let moving = 0;
+    let moving = 0, heavy = 0;
+    v4.set(0, 0, 0);
     for (const p of this.list) {
       if (!p.on) continue;
       v1.subVectors(p.at, p.old).multiplyScalar(muscle > 0 ? 0.965 : 0.992).clampLength(0, 0.16);
       moving = Math.max(moving, v1.lengthSq());
+      p.away = (p.away ?? 9) + STEP;
       p.old.copy(p.at);
       p.at.add(v1);
       const pull = muscle * p.strong * p.whole;
+      if (this.inner) {
+        p.at.y -= GRAVITY * STEP * STEP * this.light;
+        heavy += 1 / p.loose;
+        if (pull > 0) { v1.subVectors(p.goal, p.at).multiplyScalar(pull * pull * 0.42); p.at.add(v1); v4.addScaledVector(v1, 1 / p.loose); }
+        continue;
+      }
       p.at.y -= GRAVITY * STEP * STEP * (1 - Math.min(pull * 1.4, 1)) * this.light;
       if (pull > 0) p.at.lerp(p.goal, pull * pull * 0.42);
     }
+    if (this.inner && heavy) for (const p of this.list) if (p.on) p.at.addScaledVector(v4, -1 / heavy); // every push has a push back
+    if (muscle < 0.7) this.stiffen();
     for (let round = 0; round < ROUNDS; round++) {
       for (const link of this.links) if (link.on) this.solve(link);
       for (const hold of this.holds) this.pullHold(hold);
       this.bendRight();
+      if (muscle < 0.7 && round % 2 === 0) this.limits();
       for (const p of this.list) if (p.on) this.collide(p, floor);
     }
     this.still = moving < 0.0000012 ? this.still + STEP : 0;
+  }
+
+  /** Joints of flesh and bone don't swing freely like a puppet's: they slow each other down. */
+  stiffen() {
+    for (const { a, b, only, on } of this.links) {
+      if (!on || only) continue;
+      v1.subVectors(a.at, a.old).sub(b.at).add(b.old).multiplyScalar(0.018);
+      a.old.addScaledVector(v1, a.loose / (a.loose + b.loose));
+      b.old.addScaledVector(v1, -b.loose / (a.loose + b.loose));
+    }
   }
 
   solve(link) {
@@ -214,6 +237,44 @@ export class Body {
     }
   }
 
+  /**
+   * How far a real person can bend: a thigh goes up to his chest but hardly backwards, legs don't do the splits, an arm doesn't go
+   * through his back, and a head stays on its neck. `v3` is the way his body faces.
+   */
+  limits() {
+    const P = this.points;
+    this.frontOf(v3);
+    v4.subVectors(P.shoulder_l.at, P.shoulder_r.at).normalize();
+    for (const s of ['l', 'r']) {
+      const side = s === 'l' ? 1 : -1;
+      if (!this.broken.spine && !this.halved && P['knee_' + s].on) {
+        this.hold(P['hip_' + s], P['knee_' + s], v3, -0.30, 9);
+        v5.subVectors(P.hip_l.at, P.hip_r.at).normalize().multiplyScalar(side);
+        this.hold(P['hip_' + s], P['knee_' + s], v5, -0.35, 0.72);
+      }
+      if (P['elbow_' + s].on) {
+        this.hold(P['shoulder_' + s], P['elbow_' + s], v3, -0.62, 9);
+        v5.copy(v4).multiplyScalar(side);
+        this.hold(P['shoulder_' + s], P['elbow_' + s], v5, -0.62, 9);
+      }
+    }
+    if (P.top.on && !this.broken.neck) {
+      this.hold(P.neck, P.top, v3, -0.62, 0.78);
+      this.hold(P.neck, P.top, v4, -0.62, 0.62);
+    }
+  }
+
+  /** Keeps joint `b` between `least` and `most` along a direction, seen from joint `a`. Both are parts of the length between them. */
+  hold(a, b, way, least, most) {
+    v1.subVectors(b.at, a.at);
+    const long = a.home.distanceTo(b.home), along = v1.dot(way) / long;
+    const off = along < least ? least - along : along > most ? most - along : 0;
+    if (!off) return;
+    const by = off * long * 0.28, sum = a.loose + b.loose;
+    b.at.addScaledVector(way, by * b.loose / sum);
+    a.at.addScaledVector(way, -by * a.loose / sum);
+  }
+
   /** The way his body faces. */
   frontOf(target) {
     const P = this.points;
@@ -235,14 +296,22 @@ export class Body {
     const overX = TABLE.width / 2 + p.thick - Math.abs(x), overZ = TABLE.depth / 2 + p.thick - Math.abs(z);
     if (overX > 0 && overZ > 0 && p.at.y < TABLE.height + p.thick) {
       const up = TABLE.height + p.thick - p.at.y;
-      if (up < 0.14 || (up < overX && up < overZ)) this.touch(p, TABLE.height);
-      else if (overX < overZ) p.at.x += Math.sign(x) * overX;
-      else p.at.z += Math.sign(z) * overZ;
+      if (up < 0.14 || (up < overX && up < overZ)) this.touch(p, TABLE.height, true);
+      else if (overX < overZ) { this.bump(p, 'x', -Math.sign(x)); p.at.x += Math.sign(x) * overX; }
+      else { this.bump(p, 'z', -Math.sign(z)); p.at.z += Math.sign(z) * overZ; }
     }
     if (p.at.y < floor + p.thick) this.touch(p, floor);
   }
 
-  touch(p, height) {
+  /** Remembers how hard a joint runs into something. It counts once, until it has been away from it for a moment. */
+  bump(p, axis, sign) {
+    const speed = (p.at[axis] - p.old[axis]) * sign / STEP;
+    if (speed > 1 && (p.away ?? 9) > 0.05 && this.bumps.length < 12) this.bumps.push({ name: p.name, speed, table: axis !== 'y' || p.at.y > TABLE.height * 0.7, way: new THREE.Vector3().setComponent('xyz'.indexOf(axis), sign) });
+    p.away = 0;
+  }
+
+  touch(p, height, table = false) {
+    this.bump(p, 'y', -1);
     p.at.y = height + p.thick;
     p.old.y = Math.min(p.old.y, p.at.y + 0.0004); // hardly any bounce
     p.old.x += (p.at.x - p.old.x) * 0.16;           // it scrapes over the ground

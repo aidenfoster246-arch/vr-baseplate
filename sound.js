@@ -13,8 +13,8 @@ export function makeSound(head) {
   const lastOne = {}, lastTime = {};
   const at = new THREE.Vector3(), ahead = new THREE.Vector3(), turn = new THREE.Quaternion();
   const file = Promise.all([
-    fetch('./sounds/fight.ogg').then((answer) => answer.arrayBuffer()),
-    fetch('./sounds/fight.json').then((answer) => answer.json()),
+    fetch('./sounds/fight.ogg?v=16').then((answer) => answer.arrayBuffer()),
+    fetch('./sounds/fight.json?v=16').then((answer) => answer.json()),
   ]).catch((error) => { console.warn('No sound.', error); return null; });
 
   const sound = {

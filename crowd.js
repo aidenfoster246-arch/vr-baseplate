@@ -39,7 +39,11 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
   const loader = new GLTFLoader();
   countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
-  loader.loadAsync('./models/gore.glb').then(({ scene: models }) => { gore = sendPictures(models); });
+  Promise.all(['gore', 'organs'].map((name) => loader.loadAsync(`./models/${name}.glb`))).then((all) => {
+    const both = new THREE.Group();
+    for (const { scene: models } of all) both.add(sendPictures(models));
+    gore = both;
+  });
   const bodies = [];          // the ones that are lying on the floor
   const people = [];          // everyone who is alive
   const players = [];         // the other players, when you play together

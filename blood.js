@@ -78,6 +78,8 @@ export function makeWounds() {
     stumpWay: { value: Array.from({ length: MAX_STUMPS }, () => new THREE.Vector4(0, 1, 0, 0)) },     // w: seconds it has bled
     stumpCount: { value: 0 },
     bloodless: { value: 0 },
+    choked: { value: 0 },          // how red his head is because he gets no air. More than 1: blue
+    neckAt: { value: 9 },          // where his head begins, in the rest pose
   };
   const wounds = [];
   let next = 0;
@@ -91,7 +93,9 @@ uniform int woundCount;
 uniform vec4 stumpAt[${MAX_STUMPS}];
 uniform vec4 stumpWay[${MAX_STUMPS}];
 uniform int stumpCount;
-uniform float bloodless;`;
+uniform float bloodless;
+uniform float choked;
+uniform float neckAt;`;
 
   // Blood from the picture: soaked into cloth, or lying on skin.
   const fromPicture = (cloth) => /* glsl */`
@@ -180,7 +184,20 @@ uniform float bloodless;`;
     paintOn(material, picture = null, cloth = false) {
       const code = picture ? `${cloth ? '' : `
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.45, 0.40, 0.15))) * vec3(1.02, 0.99, 0.95) + 0.015, bloodless * 0.62); // without blood he gets pale`}
-vec3 stain = texture2D(bloodPicture, vMapUv).rgb;
+${cloth ? '' : `
+if (choked > 0.01) { // no air: his face turns red, and then blue
+  float up = smoothstep(neckAt - 0.02, neckAt + 0.05, vBloodPosition.y);
+  diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.02, 0.60, 0.56), vec3(0.62, 0.50, 0.72), smoothstep(0.7, 1.7, choked)), up * min(choked, 1.0));
+}`}
+vec4 stain = texture2D(bloodPicture, vMapUv);
+${cloth ? '' : `
+if (stain.a > 0.01) { // bruises: red and swollen, then purple, nearly black in the middle, with a yellow edge
+  float beaten = clamp(stain.a * (0.82 + 0.5 * bloodNoise(vBloodPosition * 60.0)), 0.0, 1.0);
+  vec3 tint = mix(vec3(0.96, 0.86, 0.66), vec3(0.90, 0.52, 0.48), smoothstep(0.06, 0.28, beaten));
+  tint = mix(tint, vec3(0.52, 0.27, 0.38), smoothstep(0.30, 0.62, beaten));
+  tint = mix(tint, vec3(0.24, 0.12, 0.21), smoothstep(0.66, 1.0, beaten));
+  diffuseColor.rgb *= mix(vec3(1.0), tint, smoothstep(0.0, 0.14, stain.a));
+}`}
 if (stain.r + stain.g > 0.003 || stumpCount > 0) { // clean skin and clothes cost nothing
   vec3 p = vBloodPosition;
   float coarse = bloodNoise(p * 34.0), fine = bloodNoise(p * 150.0);
@@ -223,6 +240,10 @@ if (woundCount + stumpCount > 0) {
     },
     /** How pale he is, from 0 to 1. */
     pale(much) { uniforms.bloodless.value = much; },
+    /** How little air he gets: 1 is red, more is blue. */
+    choke(much) { uniforms.choked.value = much; },
+    /** Where his head begins, in the rest pose. */
+    headFrom(height) { uniforms.neckAt.value = height; },
     clear() {
       uniforms.stumpCount.value = 0;
       next = 0;

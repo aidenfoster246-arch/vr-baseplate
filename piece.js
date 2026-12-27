@@ -91,6 +91,8 @@ export class Piece {
       this.step();
     }
     this.pose();
+    this.wobble?.(seconds);
+    this.spine?.follow(seconds);
   }
 
   step() {
@@ -157,6 +159,7 @@ export class Piece {
   remove() {
     this.scene.remove(this.group);
     this.skeleton.dispose();
+    this.spine?.spine.dispose();
     this.group.traverse((part) => { if (part.isSkinnedMesh) part.geometry.dispose(); });
   }
 }
