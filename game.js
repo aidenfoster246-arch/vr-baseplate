@@ -1,29 +1,30 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=23';
-import { Chest } from './chest.js?v=23';
-import { makeRocks } from './rocks.js?v=23';
-import { MAPS, makeMaps } from './maps.js?v=23';
-import { torn } from './limbs.js?v=23';
-import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=23';
-import { makeCrowd } from './crowd.js?v=23';
-import { makeHands } from './hands.js?v=23';
-import { makeHealth } from './health.js?v=23';
-import { dress, makeAvatars } from './avatar.js?v=23';
-import { makeGiant } from './giant.js?v=23';
-import { makeGuns } from './guns.js?v=23';
-import { makeHint } from './hint.js?v=23';
-import { makeMe } from './me.js?v=23';
-import { makeMenu } from './menu.js?v=23';
-import { makeOnline } from './online.js?v=23';
-import { EDGE_TURNED } from './enemy.js?v=23';
-import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=23';
+import { makeBlood } from './blood.js?v=24';
+import { Chest } from './chest.js?v=24';
+import { makeRocks } from './rocks.js?v=24';
+import { MAPS, makeMaps } from './maps.js?v=24';
+import { torn } from './limbs.js?v=24';
+import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=24';
+import { makeCrowd } from './crowd.js?v=24';
+import { makeHands } from './hands.js?v=24';
+import { makeHealth } from './health.js?v=24';
+import { dress, makeAvatars } from './avatar.js?v=24';
+import { makeGiant } from './giant.js?v=24';
+import { makeGuns } from './guns.js?v=24';
+import { makeHint } from './hint.js?v=24';
+import { makeMe } from './me.js?v=24';
+import { makeMenu } from './menu.js?v=24';
+import { cleanName, makeNames } from './names.js?v=24';
+import { makeOnline } from './online.js?v=24';
+import { EDGE_TURNED } from './enemy.js?v=24';
+import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=24';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=23';
-import { drawOnce, sendNext } from './smooth.js?v=23';
-import { makeSound } from './sound.js?v=23';
-import { makeSparks } from './sparks.js?v=23';
-import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=23';
-import { SUN, makeWorld } from './world.js?v=23';
+import { makeRealHands } from './realhands.js?v=24';
+import { drawOnce, sendNext } from './smooth.js?v=24';
+import { makeSound } from './sound.js?v=24';
+import { makeSparks } from './sparks.js?v=24';
+import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=24';
+import { SUN, makeWorld } from './world.js?v=24';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -551,8 +552,17 @@ const health = makeHealth(head, () => {
   if (!online.wokeUp()) crowd.stepBack(head); // when you play together, you wake up somewhere else
 });
 
+// --- Your own name
+const names = makeNames({ changed: () => { online.renamed(); if (nameField.value !== names.name && document.activeElement !== nameField) nameField.value = names.name; } });
+const nameField = document.getElementById('name');
+nameField.value = names.name;
+nameField.addEventListener('input', () => names.set(nameField.value));
+nameField.addEventListener('change', () => { nameField.value = cleanName(nameField.value); });
+nameField.addEventListener('keydown', (event) => { if (event.key === 'Enter') nameField.blur(); });
+
 // --- Playing together
 const online = makeOnline({
+  myName: () => names.name,
   scene, head, player, me, grips, weapons, crowd, health,
   struck: hitYou,
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
@@ -708,7 +718,7 @@ const menu = makeMenu({
     { title: 'Online', across: 2, down: 4, items: online.items() },
     { title: 'Maps', sheet: './textures/maps.webp', across: 3, down: 1, sheetAcross: 3, cell: [384, 640], items: MAPS },
   ],
-  typed: () => avatars.typed,
+  typed: () => (names.typing ? names.typed : avatars.typed),
   fingers: () => ['l', 'r'].map((s) => { // a hand that holds something can't tap
     const grip = gripOf(s === 'l' ? 'left' : 'right');
     if (!me.ready || !grip || grip.userData.weapon || grip.userData.holding || grip.userData.lost) return null;
@@ -718,7 +728,7 @@ const menu = makeMenu({
   reach: () => (grips.some((grip) => grip.userData.isHand) ? 0.46 : 0.66), // with bare hands you want to touch it
   click: () => sound.play('click', null, 0.45, 1.5),
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
-  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked, pickMap][page](item),
+  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, pressKey, pickOnline, pickMap][page](item),
 });
 avatars.stand.position.set(-0.43, -0.23, 0.04);
 avatars.stand.rotation.y = 0.35;
@@ -756,6 +766,42 @@ function pickWeapon({ key, name }) {
   weapons.choose(key, hand);
   if (hand.userData.gamepad?.buttons[1]?.value > 0.5) weapons.firm(hand); // you are squeezing already
   return `${name}: in your ${hand.userData.side} hand`;
+}
+
+/** The keyboard of the menu is for the codes, and for your name. */
+let afterName = null;           // what you wanted to do before the game asked for your name
+let askedName = false;
+function typeName() {
+  names.start();
+  menu.pages[CODES].hint = 'type your VR name';
+  menu.change(CODES, names.keys());
+  menu.turnPage(CODES);
+  menu.redraw();
+}
+function nameDone() {
+  names.stop();
+  menu.pages[CODES].hint = 'type a code';
+  menu.change(CODES, avatars.keys);
+}
+function pressKey(item) {
+  if (!names.typing) return avatars.pressed(item);
+  if (!names.pressed(item)) { menu.change(CODES, names.keys()); menu.redraw(); return null; }
+  const next = afterName;
+  afterName = null;
+  nameDone();
+  menu.turnPage(ONLINE);
+  if (next) return online.picked(next);
+  return names.name ? `Hello ${names.name}!` : 'Without a name you are a player with a number';
+}
+function pickOnline(item) {
+  if (item.key === 'name') { typeName(); return 'Type your name, then OK'; }
+  if (!names.name && !askedName && /^(create|type|public)$/.test(item.key)) { // the first time you play with others
+    askedName = true;
+    afterName = item;
+    typeName();
+    return 'First type your VR name, then OK';
+  }
+  return online.picked(item);
 }
 
 /** Another place to fight. */
@@ -1105,6 +1151,7 @@ renderer.setAnimationLoop((time) => {
   aimHands();
   showReach();
   menu.update(seconds, renderer.xr.isPresenting, pointers(), realHands.of('right') ? { x: 0, y: 0 } : readStick('right'), menuButton());
+  if (names.typing && (menu.page !== CODES || !menu.open)) { afterName = null; nameDone(); } // you went to another page
   avatars.update(seconds, menu.visible && menu.page === AVATAR);
   hint.update(seconds);
   fight(seconds);

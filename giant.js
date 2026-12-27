@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=23';
-import { patch } from './looks.js?v=23';
-import { BIGFOOT } from './people.js?v=23';
+import { JOINTS } from './body.js?v=24';
+import { patch } from './looks.js?v=24';
+import { BIGFOOT } from './people.js?v=24';
 
 // You are Bigfoot. The world around you gets about half as big, because everything you do gets twice as big: how high your eyes are, how
 // far your arms reach and how far you step. His body follows your head and your hands, just like the others see it. Everything is in metres.
