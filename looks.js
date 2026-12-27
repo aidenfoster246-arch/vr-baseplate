@@ -153,12 +153,16 @@ export function makePersonLookReal(model, grime, furry = false) {
       if (look.name !== 'Hair') part.castShadow = false;
       if (furry) { // hundreds of locks lie over each other, so they can't be see-through at the edges
         look.transparent = false;
-        look.alphaTest = 0.52;
+        look.alphaTest = 0.4;
         look.roughness = 0.85;
         look.envMapIntensity = 0.55;
         part.renderOrder = 0;
         // both sides of a lock get the light of the fur they lie in
-        patch(look, 'fur', (shader) => { shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal *= faceDirection;'); });
+        look.color.setScalar(0.66); // as dark as the fur underneath
+        patch(look, 'fur', (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal *= faceDirection;')
+            .replace('#include <map_fragment>', 'diffuseColor *= texture2D( map, vMapUv, -0.8 );'); // a bit sharper, so you see single hairs
+        });
       }
     }
   });

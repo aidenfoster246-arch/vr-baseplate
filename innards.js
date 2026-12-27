@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Piece } from './piece.js?v=21';
+import { Piece } from './piece.js?v=22';
 
 // What is inside: a spine that hangs on a torn off head, and organs that fall out of somebody who is torn in half. In metres.
 const GRAVITY = 9.8;

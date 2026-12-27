@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=21';
-import { makeAnimal } from './animals.js?v=21';
-import { makeEnemy } from './enemy.js?v=21';
-import { PEOPLE } from './people.js?v=21';
-import { dress } from './avatar.js?v=21';
-import { getReady, isSending, sendPictures } from './smooth.js?v=21';
+import { countModels } from './gashes.js?v=22';
+import { makeAnimal } from './animals.js?v=22';
+import { makeEnemy } from './enemy.js?v=22';
+import { PEOPLE } from './people.js?v=22';
+import { dress } from './avatar.js?v=22';
+import { getReady, isSending, sendPictures } from './smooth.js?v=22';
 
 // Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there

@@ -89,7 +89,9 @@ The older weapons come from [Poly Haven](https://polyhaven.com), which gives eve
 
 The newer weapons come from [OpenGameArt](https://opengameart.org), also through zuujis-cc0, and are CC0 (public domain) too: the chainsaw by loafbrr_1, the morning star by Lucian Pavel, the spear by nisu, the scythe by Teh_Bucket, the giant hammer by laleksic, the spiked ball of the chain mace by yd, and the brain by Drummyfish. The spiked bat is the baseball bat with nails added. The wounds, the raw flesh and the chain were made for this game.
 
-The Minotaur and his axes were made for this game too, and so were Bigfoot, the coliseum, the chicken, the snake, the pug and gorilla masks, the pug cap, the hoodie, the boxing gloves, the Glock, the organs and the bones. The Minotaur's body and the hoodie started as MakeHuman models. The Glock is not made or approved by the company of that name.
+Bigfoot's body is [Bigfoot Sasquatch Creature](https://mint.gg/free-3d-models/bigfoot-sasquatch-creature) from Mint, which is CC0 (public domain) and was made there with AI. For this game he got a skeleton and moves, longer arms, dark brown fur, hundreds of locks of hair, a mouth that opens, fangs and eyes.
+
+The Minotaur and his axes were made for this game too, and so were the coliseum, the chicken, the snake, the pug and gorilla masks, the pug cap, the hoodie, the boxing gloves, the Glock, the organs and the bones. The Minotaur's body and the hoodie started as MakeHuman models. The Glock is not made or approved by the company of that name.
 
 The sounds are CC0 (public domain) recordings from [OpenGameArt](https://opengameart.org), through zuujis-cc0, cut and mixed for this game: by StarNinjas, MedicineStorm, Zane Little Music, qubodup, artisticdude, rubberduck, thebardofblasphemy, pauliuw, mikeask, trazzz123, hc, TinyWorlds, EZduzziteh, Aharabada, Eldritch Grim, Tabasco, kurt, zer0_sol, SpringySpringo, Thimras (the birds), Nocturnal_Vanguard and StarNinjas (the crowd) and bart (the chains of the gate). The chicken, the snake and the falling casings were made with a synthesizer.
 
