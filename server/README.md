@@ -9,9 +9,9 @@ The game can show real Meta usernames and save what everybody unlocked. For that
 1. Go to <https://developers.meta.com/horizon/manage> and log in with your Meta account. Meta may want to check your account with a phone number or a bank card. For some developer things you have to be 18 or older.
 2. Make an organization when it asks for one. Any name is fine, but you can't change it later.
 3. Press **Create New App**. Name: `VR Baseplate`. Platform: Meta Horizon Store. You never have to publish it.
-4. Open the app. In the menu on the left, go to **Development > API**. Write down the **App ID**. The **App Secret** is on the same page: you need it in step 3.
+4. Open the app. In the menu on the left, go to **Development > API**. The **App ID** goes into `APP_ID` at the top of [worker.js](worker.js) (it is in there already). The **App Secret** is on the same page: you need it in step 3.
 5. In the same menu, look for **Data Use Checkup** (under Requirements). Ask for **User ID** and for **User Profile**. Reason: "To show players their own username above their head, and to save what they unlocked." Send it in.
-6. Go back to your organization. Its **organization ID** is the long number in the address bar: `.../manage/organizations/THIS NUMBER/`. Write it down.
+6. Go back to your organization. Its **organization ID** is the long number in the address bar: `.../manage/organizations/THIS NUMBER/`. It goes into `ORG_ID` in worker.js (it is in there already).
 7. Look for **SSO** in the menu of your organization or team. Fill in this address, exactly like this, and press Submit: `https://aidenfoster246-arch.github.io/vr-baseplate/`
 
 ## 2. Cloudflare: make the small server
@@ -21,7 +21,7 @@ The game can show real Meta usernames and save what everybody unlocked. For that
 3. Go to **Workers & Pages**, press **Create application** and take **Hello World**. Name: `vr-baseplate`. Press **Deploy**.
 4. Press **Edit code**. Take everything away that is there, and put in everything from [worker.js](worker.js). Press **Deploy**.
 
-## 3. Cloudflare: fill in the numbers
+## 3. Cloudflare: fill in the secret
 
 Open your worker, and go to **Settings**.
 
@@ -30,8 +30,6 @@ Open your worker, and go to **Settings**.
 
 | Name | Type | Value |
 | --- | --- | --- |
-| `META_APP_ID` | Text | the App ID |
-| `META_ORG_ID` | Text | the organization ID |
 | `META_APP_SECRET` | **Secret** | the App Secret |
 | `CROWN` | Text | the Meta username of the one player who gets the king's crown (you can leave this out) |
 
@@ -39,7 +37,7 @@ Open your worker, and go to **Settings**.
 
 ## 4. Check it
 
-Open the address of your worker, something like `https://vr-baseplate.YOUR-NAME.workers.dev`. You see four green marks when nothing is missing. Under them is what Meta says to a wrong code that the server sends on purpose. Something about the *code* is good. Something about the *access token* or the *app* means that the App ID or the App Secret is wrong.
+Open the address of your worker, something like `https://vr-baseplate.YOUR-NAME.workers.dev`. You see two green marks when nothing is missing. Under them is what Meta says to a wrong code that the server sends on purpose. Something about the *code* is good. Something about the *access token* or the *app* means that the App ID or the App Secret is wrong.
 
 Then that address goes into `ADDRESS` at the top of [account.js](../account.js), and everybody sees **Log in with Meta** on the start page.
 

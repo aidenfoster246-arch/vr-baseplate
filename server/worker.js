@@ -2,9 +2,12 @@
 //   1. "Log in with Meta": it asks Meta who somebody is. For that it needs a secret of Meta, and that can't be in the game itself.
 //   2. It keeps what every player has unlocked, so it is there on every headset he logs in on.
 //   3. It gives a player a signed badge with his real Meta name, so the others in his room know that nobody made that name up.
-// How to set it up is in README.md. What it needs: META_APP_ID, META_APP_SECRET, META_ORG_ID, and a KV store with the name SAVES.
+// How to set it up is in README.md. What it needs: META_APP_SECRET, and a KV store with the name SAVES.
 // CROWN can have the Meta name of the one player with the king's crown.
 const GAME = 'https://aidenfoster246-arch.github.io/vr-baseplate/';
+const APP_ID = '1493005305585391';     // the app at Meta, and the organization it belongs to. These two are not secret
+const ORG_ID = '841019190784009';
+const appOf = (env) => env.META_APP_ID ?? APP_ID, orgOf = (env) => env.META_ORG_ID ?? ORG_ID;
 const DAYS = 90;                       // so long you stay logged in
 const DAY = 86400;
 const BADGE_FOR = 6 * 3600;            // seconds that a badge is good for
@@ -70,7 +73,7 @@ async function meta(path, options) {
 /** Somebody comes back from Meta with a code: Meta tells who he is. */
 async function logIn({ code, org_scoped_id: his }, env) {
   if (typeof code !== 'string' || code.length > 2000 || !/^\d{1,30}$/.test(String(his))) throw new Wrong(400, 'that is not an answer of Meta');
-  const { oauth_token: token } = await meta('sso_authorize_code', { method: 'POST', body: new URLSearchParams({ code, org_scoped_id: String(his), access_token: `OC|${env.META_APP_ID}|${env.META_APP_SECRET}` }) });
+  const { oauth_token: token } = await meta('sso_authorize_code', { method: 'POST', body: new URLSearchParams({ code, org_scoped_id: String(his), access_token: `OC|${appOf(env)}|${env.META_APP_SECRET}` }) });
   if (!token) throw new Wrong(502, 'Meta gave no key');
   const { id, alias } = await meta(`me?${new URLSearchParams({ access_token: token, fields: 'id,alias' })}`);
   const name = clean(alias);
@@ -81,13 +84,13 @@ async function logIn({ code, org_scoped_id: his }, env) {
   return { token: await newToken(env, String(id), name), name, crown: isKing(env, name), progress: before?.progress ?? null };
 }
 
-const missing = (env) => [['META_APP_ID', /^\d+$/.test(env.META_APP_ID ?? '')], ['META_APP_SECRET', !!env.META_APP_SECRET], ['META_ORG_ID', /^\d+$/.test(env.META_ORG_ID ?? '')], ['SAVES', !!env.SAVES?.get]];
+const missing = (env) => [['META_APP_SECRET', !!env.META_APP_SECRET], ['SAVES', !!env.SAVES?.get]];
 /** What you see when you open the address of the server yourself: what is still missing. */
 async function checkPage(env) {
   const list = missing(env);
   let says = '';
   if (list.every(([, ok]) => ok)) { // a wrong code on purpose: then Meta tells whether the app itself is right
-    try { await meta('sso_authorize_code', { method: 'POST', body: new URLSearchParams({ code: 'test', org_scoped_id: '1', access_token: `OC|${env.META_APP_ID}|${env.META_APP_SECRET}` }) }); } catch (error) { says = error.message; }
+    try { await meta('sso_authorize_code', { method: 'POST', body: new URLSearchParams({ code: 'test', org_scoped_id: '1', access_token: `OC|${appOf(env)}|${env.META_APP_SECRET}` }) }); } catch (error) { says = error.message; }
   }
   const safe = (word) => word.replace(/[<>&]/g, '');
   return new Response(`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VR Baseplate server</title><body style="font:20px/1.6 system-ui;max-width:34em;margin:3em auto;padding:0 1em"><h1>The server is on</h1><p>${list.map(([name, ok]) => `${ok ? '\u2705' : '\u274C'} ${name}${ok ? '' : ' is missing'}`).join('<br>')}</p>${says ? `<p>A test with a wrong code on purpose. ${safe(says)}</p>` : ''}</body>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -100,7 +103,7 @@ async function answer(request, env) {
   if (gone.length) throw new Wrong(503, `not ready: ${gone.map(([name]) => name).join(', ')}`);
   const body = async () => { const words = await request.text(); if (words.length > 6000) throw new Wrong(413, 'too much'); try { return JSON.parse(words); } catch { throw new Wrong(400, 'strange'); } };
   switch (what) {
-    case 'GET /login': return Response.redirect(`${env.META_LOGIN ?? 'https://auth.oculus.com/sso/'}?${new URLSearchParams({ redirect_uri: env.GAME ?? GAME, organization_id: env.META_ORG_ID })}`, 302);
+    case 'GET /login': return Response.redirect(`${env.META_LOGIN ?? 'https://auth.oculus.com/sso/'}?${new URLSearchParams({ redirect_uri: env.GAME ?? GAME, organization_id: orgOf(env) })}`, 302);
     case 'GET /key': return Response.json((await getKeys(env)).open, { headers: { 'Cache-Control': 'max-age=3600' } });
     case 'POST /session': return Response.json(await logIn(await body(), env));
     case 'GET /me': {
