@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { patch } from './looks.js?v=26';
-import { setSolids, solids } from './solids.js?v=26';
+import { patch } from './looks.js?v=27';
+import { setSolids, solids } from './solids.js?v=27';
 
 // The places you can fight in: the airfield (see world.js), a street in a city, and a coliseum with a crowd. The light and the shadows of
 // houses and stands were worked out beforehand and are in a picture, so the headset only has to draw them. Everything is in metres.
@@ -111,7 +111,7 @@ export function makeMaps({ scene, renderer, head, world, sound, shake, dust, buz
   let dark = 0, wantsDark = 0;
 
   async function load(name) {
-    const [{ scene: model }, facts, light] = await Promise.all([models.loadAsync(`./models/maps/${name}.glb`), fetch(`./models/maps/${name}.json?v=26`).then((answer) => answer.json()), makeLight(renderer, name)]);
+    const [{ scene: model }, facts, light] = await Promise.all([models.loadAsync(`./models/maps/${name}.glb`), fetch(`./models/maps/${name}.json?v=27`).then((answer) => answer.json()), makeLight(renderer, name)]);
     const group = new THREE.Group(), parts = {};
     model.updateMatrixWorld(true);
     model.traverse((part) => { if (part.isMesh) { (parts[(part.parent?.isGroup && part.parent !== model ? part.parent.name : part.name).replace(/_\d+$/, '').replace(/\d{3}$/, '')] ??= []).push(part); } });

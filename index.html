@@ -16,10 +16,12 @@
   button:hover { background: #2a4259; }
   button:focus-visible { outline: 4px solid #fff; outline-offset: 4px; }
   button:disabled { background: #5f7385; cursor: default; }
-  #who { display: grid; gap: 4px; font-weight: 600; }
-  #name { min-height: 56px; width: min(340px, 80vw); padding: 0 18px; border: 2px solid #14202b; border-radius: 14px; background: #fff; color: #14202b; font: 600 22px system-ui, sans-serif; text-align: center; }
-  #name:focus-visible { outline: 4px solid #2a4259; outline-offset: 2px; }
-  #name::placeholder { color: #6b7c8b; font-weight: 400; font-size: 18px; }
+  #who { font-weight: 700; font-size: 20px; }
+  #meta { min-height: 60px; padding: 0 34px; font-size: 21px; background: #0064e0; }
+  #meta:hover { background: #0052b8; }
+  #account:not(:has(button:not([hidden]))) { display: none; }
+  #logout, #forget { min-height: 40px; padding: 0 16px; font-size: 16px; font-weight: 600; background: #ffffffd9; color: #14202b; border: 1px solid #14202b; }
+  #logout:hover, #forget:hover { background: #fff; }
   #mic { min-height: 52px; padding: 0 26px; font-size: 18px; font-weight: 600; background: #ffffffd9; color: #14202b; border: 2px solid #14202b; }
   #mic:hover { background: #fff; }
   #mic:disabled { background: #dfeccb; }
@@ -28,12 +30,14 @@
 <body>
 <main id="menu">
   <h1>VR Baseplate</h1>
-  <label id="who">Your VR name <input id="name" type="text" maxlength="20" placeholder="other players see this" autocomplete="nickname" autocapitalize="off" spellcheck="false"></label>
+  <button id="meta" hidden>Log in with Meta</button>
+  <p id="who" hidden></p>
+  <p id="account"><button id="logout" hidden>Log out</button> <button id="forget" hidden>Delete my account</button></p>
   <button id="enter" disabled>Checking for VR…</button>
   <button id="mic">Turn on microphone (to talk to other players)</button>
   <p id="help"><b>Press X for the menu:</b> weapons, enemies, friends, your avatar, codes, playing online, and other maps (a city and a coliseum). Point and pull the trigger to pick. Left stick walks, right stick turns you, left trigger runs. Squeeze the grip button to grab. Press the right stick in to kick. If you lose an arm or a leg, hold a trigger to grow it back.<br><b>Talking:</b> allow your microphone, and the players in your room hear you.<br><b>Without controllers:</b> put them down and use your own hands. Swing both arms like you do when you walk, and you walk. Swing faster to run. Make a fist to grab, also something that lies a bit further away. Pinch with your right hand and pull aside to turn. Look at your open left palm and touch the button on it for the menu.</p>
 </main>
 <script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
-<script type="module" src="./game.js?v=26"></script>
+<script type="module" src="./game.js?v=27"></script>
 </body>
 </html>

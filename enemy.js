@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=26';
-import { Body } from './body.js?v=26';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=26';
-import { Chest } from './chest.js?v=26';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=26';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=26';
-import { skinTone } from './avatar.js?v=26';
-import { makeGloves } from './guns.js?v=26';
-import { Gashes, shareWounds } from './gashes.js?v=26';
-import { makePersonLookReal } from './looks.js?v=26';
-import { Piece } from './piece.js?v=26';
-import { flightHits, frame, reachTo } from './reach.js?v=26';
-import { Rope, makeTube } from './rope.js?v=26';
-import { Soak } from './soak.js?v=26';
-import { makeLimbs } from './limbs.js?v=26';
-import { Shape } from './shape.js?v=26';
-import { ATTACKS, makeBrain } from './minotaur.js?v=26';
-import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=26';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=26';
+import { makeWounds } from './blood.js?v=27';
+import { Body } from './body.js?v=27';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=27';
+import { Chest } from './chest.js?v=27';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=27';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=27';
+import { skinTone } from './avatar.js?v=27';
+import { makeGloves } from './guns.js?v=27';
+import { Gashes, shareWounds } from './gashes.js?v=27';
+import { makePersonLookReal } from './looks.js?v=27';
+import { Piece } from './piece.js?v=27';
+import { flightHits, frame, reachTo } from './reach.js?v=27';
+import { Rope, makeTube } from './rope.js?v=27';
+import { Soak } from './soak.js?v=27';
+import { makeLimbs } from './limbs.js?v=27';
+import { Shape } from './shape.js?v=27';
+import { ATTACKS, makeBrain } from './minotaur.js?v=27';
+import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=27';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=27';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.

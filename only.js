@@ -1,10 +1,8 @@
-// Things that only one person may have: being Bigfoot is for the owner of the game, and the king's crown is for one other player. Whoever it
-// is types a secret code once, in the menu, and this browser remembers it. The codes themselves are nowhere in the game. From a code comes
-// a key, and with that key he signs his number in a room: the others check that with the half of the key that everybody may know, and only
-// then they see it. So changing something in your own browser doesn't help, and neither does using somebody's name.
+// Something that only one person may have: the king's crown. Whoever it is types a secret code once, in the menu, and this browser remembers
+// it. The code itself is nowhere in the game. From the code comes a key, and with that key he signs his number in a room: the others check
+// that with the half of the key that everybody may know, and only then they see it. So changing something in your own browser doesn't help.
 const ROUNDS = 400000;    // many rounds, so guessing codes takes forever
 const ONLY = {
-  owner: { saved: 'vr-baseplate owner', says: 'Bigfoot is', open: { x: 'g80_-vmKtJE0wOiYXise4BA3cCm5iwQ4Gq5xe3d_rQ4', y: 'URLxcEO1wh7oB4FH6p5Xuytly5_sq1LdHeePZpEfyjw' } },
   crown: { saved: 'vr-baseplate crown', says: 'The crown is for', open: { x: 'aZAhnnwOWJHoCJRV_A8Nt8WU0hN21QbbFNSh0pFmDzE', y: 'H_eWycB1gKDEiPVJfmimXmy484wEtUPYyNOb7SziT1E' } },
 };
 const LETTERS = 12;
@@ -16,7 +14,7 @@ const unpack = (text) => Uint8Array.from(atob(text), (letter) => letter.charCode
 const says = (what, id) => bytes(`${ONLY[what].says} ${id}`);
 
 const open = {};
-/** Whether the player with this number in the room may have `what` ('owner' or 'crown'): `proof` is what he sent. */
+/** Whether the player with this number in the room may have `what` ('crown'): `proof` is what he sent. */
 export async function proves(what, id, proof) {
   if (typeof proof !== 'string' || proof.length > 120 || !globalThis.crypto?.subtle) return false;
   try {

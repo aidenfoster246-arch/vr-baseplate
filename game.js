@@ -1,31 +1,31 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=26';
-import { Chest } from './chest.js?v=26';
-import { makeRocks } from './rocks.js?v=26';
-import { MAPS, makeMaps } from './maps.js?v=26';
-import { torn } from './limbs.js?v=26';
-import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=26';
-import { makeCrowd } from './crowd.js?v=26';
-import { makeHands } from './hands.js?v=26';
-import { makeHealth } from './health.js?v=26';
-import { dress, makeAvatars } from './avatar.js?v=26';
-import { makeGiant, palmOf } from './giant.js?v=26';
-import { makeGuns } from './guns.js?v=26';
-import { makeHint } from './hint.js?v=26';
-import { makeMe } from './me.js?v=26';
-import { makeMenu } from './menu.js?v=26';
-import { cleanName, makeNames } from './names.js?v=26';
-import { makeOnly } from './only.js?v=26';
-import { makeOnline } from './online.js?v=26';
-import { EDGE_TURNED } from './enemy.js?v=26';
-import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=26';
+import { makeBlood } from './blood.js?v=27';
+import { Chest } from './chest.js?v=27';
+import { makeRocks } from './rocks.js?v=27';
+import { MAPS, makeMaps } from './maps.js?v=27';
+import { torn } from './limbs.js?v=27';
+import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=27';
+import { makeCrowd } from './crowd.js?v=27';
+import { makeHands } from './hands.js?v=27';
+import { makeHealth } from './health.js?v=27';
+import { dress, makeAvatars } from './avatar.js?v=27';
+import { makeGiant, palmOf } from './giant.js?v=27';
+import { makeGuns } from './guns.js?v=27';
+import { makeHint } from './hint.js?v=27';
+import { makeMe } from './me.js?v=27';
+import { makeMenu } from './menu.js?v=27';
+import { makeAccount } from './account.js?v=27';
+import { makeOnly } from './only.js?v=27';
+import { makeOnline } from './online.js?v=27';
+import { EDGE_TURNED } from './enemy.js?v=27';
+import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=27';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=26';
-import { drawOnce, sendNext } from './smooth.js?v=26';
-import { makeSound } from './sound.js?v=26';
-import { makeSparks } from './sparks.js?v=26';
-import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=26';
-import { SUN, makeWorld } from './world.js?v=26';
+import { makeRealHands } from './realhands.js?v=27';
+import { drawOnce, sendNext } from './smooth.js?v=27';
+import { makeSound } from './sound.js?v=27';
+import { makeSparks } from './sparks.js?v=27';
+import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=27';
+import { SUN, makeWorld } from './world.js?v=27';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -616,22 +616,40 @@ const health = makeHealth(head, () => {
   if (!online.wokeUp()) crowd.stepBack(head); // when you play together, you wake up somewhere else
 });
 
-// --- The owner of the game: only this player can be Bigfoot
-const owner = makeOnly('owner', { changed: () => { avatars.owned(); menu.change(AVATAR, avatars.items()); online.renamed(); }, signed: () => online.renamed() });
-// The king's crown is for one player
+// --- The king's crown is for one player
 const crown = makeOnly('crown', { changed: () => { avatars.crowned(); menu.change(AVATAR, avatars.items()); online.renamed(); }, signed: () => online.renamed() });
 
-// --- Your own name
-const names = makeNames({ changed: () => { online.renamed(); if (nameField.value !== names.name && document.activeElement !== nameField) nameField.value = names.name; } });
-const nameField = document.getElementById('name');
-nameField.value = names.name;
-nameField.addEventListener('input', () => names.set(nameField.value));
-nameField.addEventListener('change', () => { nameField.value = cleanName(nameField.value); });
-nameField.addEventListener('keydown', (event) => { if (event.key === 'Enter') nameField.blur(); });
+// --- Your account: your real Meta name, and what you unlocked
+const metaButton = document.getElementById('meta'), whoYouAre = document.getElementById('who'), logOut = document.getElementById('logout'), forget = document.getElementById('forget');
+const account = makeAccount({
+  progress: () => avatars.progress(),
+  load: (from) => avatars.load(from),
+  says: (words) => { whoYouAre.hidden = false; whoYouAre.textContent = words; },
+  changed() {
+    showAccount();
+    if (account.crown) avatars.crowned(); else if (!crown.yes) avatars.uncrowned();
+    menu.change(AVATAR, avatars.items());
+    online.renamed();
+  },
+});
+function showAccount() {
+  metaButton.hidden = !account.ready || !!account.name;
+  whoYouAre.hidden = logOut.hidden = forget.hidden = !account.name;
+  whoYouAre.textContent = account.name ? `You are ${account.name}` : '';
+}
+metaButton.addEventListener('click', () => account.logIn());
+logOut.addEventListener('click', () => account.logOut());
+let sure = 0;
+forget.addEventListener('click', () => { // only when you press it twice
+  if (performance.now() - sure < 6000) { sure = 0; forget.textContent = 'Delete my account'; account.forget(); return; }
+  sure = performance.now();
+  forget.textContent = 'Really delete everything? Press again';
+  setTimeout(() => { forget.textContent = 'Delete my account'; }, 6000);
+});
 
 // --- Playing together
 const online = makeOnline({
-  myName: () => names.name, proof: (what, id) => (what === 'owner' ? owner : crown).proof(id), askMic: () => turnOnMic(),
+  account, proof: (what, id) => crown.proof(id), askMic: () => turnOnMic(),
   scene, head, player, me, grips, weapons, crowd, health,
   struck: hitYou,
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
@@ -648,7 +666,7 @@ const online = makeOnline({
 
 // --- Who you are
 const avatars = makeAvatars({
-  renderer, head, scene, owner, crown,
+  renderer, head, scene, crown, saved: () => account.save(),
   say: (text) => menu.say(text),
   async changed(look, wear) {
     menu.change(AVATAR, avatars.items());
@@ -802,7 +820,7 @@ const menu = makeMenu({
     { title: 'Online', across: 2, down: 4, items: online.items() },
     { title: 'Maps', sheet: './textures/maps.webp', across: 3, down: 1, sheetAcross: 3, cell: [384, 640], items: MAPS },
   ],
-  typed: () => (names.typing ? names.typed : avatars.typed),
+  typed: () => avatars.typed,
   fingers: () => ['l', 'r'].map((s) => { // a hand that holds something can't tap
     const grip = gripOf(s === 'l' ? 'left' : 'right');
     if (!me.ready || !grip || grip.userData.weapon || grip.userData.holding || grip.userData.lost) return null;
@@ -812,14 +830,16 @@ const menu = makeMenu({
   reach: () => (grips.some((grip) => grip.userData.isHand) ? 0.46 : 0.66), // with bare hands you want to touch it
   click: () => sound.play('click', null, 0.45, 1.5),
   pointed(page, item) { if (page === 0) weapons.prepare(item.key); },
-  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, pressKey, pickOnline, pickMap][page](item),
+  picked: (page, item) => [pickWeapon, pickEnemy, pickFriend, avatars.picked, avatars.pressed, online.picked, pickMap][page](item),
 });
 avatars.stand.position.set(-0.43, -0.23, 0.04);
 avatars.stand.rotation.y = 0.35;
 menu.board.add(avatars.stand);
 avatars.start();
-owner.start();
 crown.start();
+showAccount();
+account.start();
+navigator.storage?.persist?.().catch(() => {}); // so the browser doesn't throw away what you unlocked
 
 // Without controllers: your real hands. They do everything a controller does.
 const realHands = makeRealHands({
@@ -852,42 +872,6 @@ function pickWeapon({ key, name }) {
   weapons.choose(key, hand);
   if (hand.userData.gamepad?.buttons[1]?.value > 0.5) weapons.firm(hand); // you are squeezing already
   return `${name}: in your ${hand.userData.side} hand`;
-}
-
-/** The keyboard of the menu is for the codes, and for your name. */
-let afterName = null;           // what you wanted to do before the game asked for your name
-let askedName = false;
-function typeName() {
-  names.start();
-  menu.pages[CODES].hint = 'type your VR name';
-  menu.change(CODES, names.keys());
-  menu.turnPage(CODES);
-  menu.redraw();
-}
-function nameDone() {
-  names.stop();
-  menu.pages[CODES].hint = 'type a code';
-  menu.change(CODES, avatars.keys);
-}
-function pressKey(item) {
-  if (!names.typing) return avatars.pressed(item);
-  if (!names.pressed(item)) { menu.change(CODES, names.keys()); menu.redraw(); return null; }
-  const next = afterName;
-  afterName = null;
-  nameDone();
-  menu.turnPage(ONLINE);
-  if (next) return online.picked(next);
-  return names.name ? `Hello ${names.name}!` : 'Without a name you are a player with a number';
-}
-function pickOnline(item) {
-  if (item.key === 'name') { typeName(); return 'Type your name, then OK'; }
-  if (!names.name && !askedName && /^(create|type|public)$/.test(item.key)) { // the first time you play with others
-    askedName = true;
-    afterName = item;
-    typeName();
-    return 'First type your VR name, then OK';
-  }
-  return online.picked(item);
 }
 
 /** Another place to fight. */
@@ -1007,6 +991,7 @@ function fight(seconds) {
       if (foot.met.has(target)) continue;
       const power = giant.on ? target.bash(foot.path, 0.20, 85) : target.kickWith(foot.path);
       if (!power) continue;
+      target.yours = true;
       foot.met.add(target);
       for (const grip of grips) buzz(grip, 0.4 + 0.5 * power, 90);
       if (target.isUp) thrown.addScaledVector(looking_.set(headAt.x - target.object.position.x, 0, headAt.z - target.object.position.z).normalize(), 0.7 * power);
@@ -1237,7 +1222,6 @@ renderer.setAnimationLoop((time) => {
   aimHands();
   showReach();
   menu.update(seconds, renderer.xr.isPresenting, pointers(), realHands.of('right') ? { x: 0, y: 0 } : readStick('right'), menuButton());
-  if (names.typing && (menu.page !== CODES || !menu.open)) { afterName = null; nameDone(); } // you went to another page
   avatars.update(seconds, menu.visible && menu.page === AVATAR);
   hint.update(seconds);
   fight(seconds);

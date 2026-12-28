@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=26';
-import { makeNet } from './net.js?v=26';
-import { proves } from './only.js?v=26';
-import { cleanName, numberName } from './names.js?v=26';
-import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=26';
-import { KINDS } from './weapons.js?v=26';
-import { torn } from './limbs.js?v=26';
-import { WEARS } from './avatar.js?v=26';
+import { JOINTS } from './body.js?v=27';
+import { makeNet } from './net.js?v=27';
+import { proves } from './only.js?v=27';
+import { numberName } from './names.js?v=27';
+import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=27';
+import { KINDS } from './weapons.js?v=27';
+import { torn } from './limbs.js?v=27';
+import { WEARS } from './avatar.js?v=27';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -91,7 +91,7 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message in your menu, `changed` is called when
  * the page of the menu has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null, myName = () => '', proof = () => null, askMic = async () => false }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null, account = null, proof = () => null, askMic = async () => false }) {
   let mapTurn = 0;             // how often somebody chose another map in this room: the last choice counts
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
@@ -105,7 +105,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion();
 
   const net = makeNet({
-    hello: () => ({ name: myName(), look, proof: look === GIANT ? proof('owner', net.me) : undefined, wear, crown: wear === 'crown' ? proof('crown', net.me) : undefined, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
+    hello: () => ({ badge: account?.badge(net.me) ?? undefined, look, wear, crown: wear === 'crown' ? proof('crown', net.me) : undefined, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
     joined, left, message, voice,
     info: gotInfo,
     move: gotMove,
@@ -200,7 +200,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   // ---------------------------------------------------------------- the other players
 
   function joined(id, info) {
-    const other = { id, look: 0, body: 0, size: 1, avatar: null, thing: null, track: new Track(), now: {}, lag: null, weapon: null, kind: -1, may: {}, signs: {}, label: makeLabel(), voice: null, silent: false, talks: false, holds: new Map(), alive: true, eyes: new THREE.Vector3(), spots: Array.from({ length: 4 }, () => new THREE.Vector3()) };
+    const other = { id, look: 0, body: 0, size: 1, avatar: null, thing: null, track: new Track(), now: {}, lag: null, weapon: null, kind: -1, may: {}, signs: {}, came: clock, label: makeLabel(), voice: null, silent: false, talks: false, holds: new Map(), alive: true, eyes: new THREE.Vector3(), spots: Array.from({ length: 4 }, () => new THREE.Vector3()) };
     others.set(id, other);
     scene.add(other.label.sprite);
     gotInfo(id, info);
@@ -209,16 +209,29 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     changed();
   }
 
-  /** What he is called: the name he typed himself, and not the one of the person he looks like. */
+  /** What he is called: his real Meta name when he is logged in, or else a number. */
   const nameOf = (other) => other.name || numberName(other.id);
+  const myName = () => account?.name || (net.me ? numberName(net.me) : '');
 
   function gotInfo(id, info) {
     const other = others.get(id);
     if (!other) return;
     const before = `${nameOf(other)} ${other.talks}`;
-    other.name = cleanName(info.name);
-    // Bigfoot is only for the owner of the game, and the crown for one other player. Is it really him?
-    for (const [what, wants, sign] of [['owner', info.look === GIANT, info.proof], ['crown', info.wear === 'crown', info.crown]]) {
+    if (info.badge && other.signs.badge !== info.badge.sign) { // is that really his name?
+      other.signs.badge = info.badge.sign;
+      other.waits = info;
+      account?.read(id, info.badge).then((who) => {
+        if (others.get(id) !== other) return;
+        const known = nameOf(other);
+        other.name = who?.name ?? '';
+        other.king = !!who?.crown;
+        gotInfo(id, other.waits);
+        if (nameOf(other) !== known) { other.label.draw(nameOf(other), other.talks); changed(); if (clock - other.came < 6) say(`${nameOf(other)} is here`); }
+      });
+    }
+    if (info.badge) other.waits = info;
+    // the crown is for one player only. Is it really him?
+    for (const [what, wants, sign] of [['crown', info.wear === 'crown' && !other.king, info.crown]]) {
       if (!wants || !sign || other.may[what] === true) continue;
       other.waits = info;
       if (other.signs[what] !== sign) {
@@ -228,8 +241,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       }
       if (other.may[what] === null) return;
     }
-    if (LOOKS[info.look] && (info.look !== GIANT || other.may.owner)) other.look = info.look;
-    other.wear = WEARS.some((one) => one.key === info.wear) && (info.wear !== 'crown' || other.may.crown) ? info.wear : 'none';
+    if (LOOKS[info.look]) other.look = info.look;
+    other.wear = WEARS.some((one) => one.key === info.wear) && (info.wear !== 'crown' || other.may.crown || other.king) ? info.wear : 'none';
     if (Array.isArray(info.limbs)) other.lost = info.limbs.slice(0, 8);
     other.talks = !!info.mic;
     // everybody in a room is on the same map
@@ -719,7 +732,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     if (typing !== null) return [...DIGITS, { key: 'erase', name: 'Erase', note: 'the last number' }, { key: 'stop', name: 'Back', note: 'no code' }];
     const micItem = net.hasMic && !net.room ? { key: 'micready', name: 'Microphone is on', note: 'in a room, everybody hears you', on: true } : net.hasMic ? { key: 'mic', name: net.talking ? 'Your voice is on' : 'Your voice is off', note: net.talking ? 'pick: they can\'t hear you' : 'pick: talk to the others', on: net.talking }
       : { key: 'nomic', name: 'Turn on microphone', note: 'so the others can hear you' };
-    const nameItem = { key: 'name', name: myName() ? `You: ${myName()}` : 'Your name', note: myName() ? 'pick: change your name' : 'type it, so the others see it' };
+    const nameItem = { key: 'me', name: myName() ? `You: ${myName()}` : 'You: a player with a number', note: account?.name ? 'your Meta name' : account?.ready ? 'log in with Meta on the start page' : 'Meta names are coming', on: !!account?.name };
     if (!net.room) return [
       { key: 'create', name: 'Make a room', note: 'you get a code for your friends' },
       { key: 'type', name: 'Enter a code', note: 'join a friend' },
@@ -773,6 +786,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       case 'erase': typing = typing.slice(0, -1); return `Code: ${typing}${'–'.repeat(5 - typing.length)}`;
       case 'stop': typing = null; changed(); return null;
       case 'mic': net.talk(!net.talking); net.hello(); changed(); return net.talking ? 'They can hear you' : 'They can\'t hear you';
+      case 'me': return account?.name ? 'That is your real Meta name' : account?.ready ? 'Leave VR, and press: Log in with Meta' : 'Soon you can log in with Meta';
       case 'micready': return 'As soon as you are in a room, the others hear you';
       case 'nomic': askMic().then((yes) => { say(!yes ? 'Not allowed. Leave VR, and press the microphone button' : net.room ? 'They can hear you now' : 'Your microphone is on'); changed(); }); return 'Is your microphone allowed?';
       case 'deaf': net.setDeaf(!net.deaf); setVolumes(); changed(); return net.deaf ? 'You hear nobody' : 'You hear the others';
@@ -861,7 +875,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       clock += seconds;
       for (const weapon of [...leaving]) { weapon.update(seconds); if (weapon.finished) leaving.splice(leaving.indexOf(weapon), 1); }
       if (!net.room) return;
-      for (const what of ['owner', 'crown']) proof(what, net.me); // so they are ready when somebody comes in
+      proof('crown', net.me); // so it is ready when somebody comes in
+      account?.badge(net.me);
       if (health.knockedOut && !out && alive && others.size) die();
       out = health.knockedOut;
       for (const other of others.values()) showPlayer(other, seconds);
