@@ -13,13 +13,13 @@ export function makeSound(head) {
   const lastOne = {}, lastTime = {};
   const at = new THREE.Vector3(), ahead = new THREE.Vector3(), turn = new THREE.Quaternion();
   const file = Promise.all([
-    fetch('./sounds/fight.ogg?v=25').then((answer) => answer.arrayBuffer()),
-    fetch('./sounds/fight.json?v=25').then((answer) => answer.json()),
+    fetch('./sounds/fight.ogg?v=26').then((answer) => answer.arrayBuffer()),
+    fetch('./sounds/fight.json?v=26').then((answer) => answer.json()),
   ]).catch((error) => { console.warn('No sound.', error); return null; });
 
   let birds = null, birdsWant = 1;
   const packs = {};
-  const air = fetch('./sounds/air.ogg?v=25').then((answer) => answer.arrayBuffer()).catch(() => null);
+  const air = fetch('./sounds/air.ogg?v=26').then((answer) => answer.arrayBuffer()).catch(() => null);
   /** Birds and a bit of wind, all around you, for as long as you play. */
   async function startAir() {
     const got = await air;
@@ -84,7 +84,7 @@ export function makeSound(head) {
     },
     /** More sounds, for a map. */
     load(name) {
-      return (packs[name] ??= Promise.all([fetch(`./sounds/${name}.ogg?v=25`).then((answer) => answer.arrayBuffer()), fetch(`./sounds/${name}.json?v=25`).then((answer) => answer.json())]).then(async ([data, kinds]) => {
+      return (packs[name] ??= Promise.all([fetch(`./sounds/${name}.ogg?v=26`).then((answer) => answer.arrayBuffer()), fetch(`./sounds/${name}.json?v=26`).then((answer) => answer.json())]).then(async ([data, kinds]) => {
         while (!context) await new Promise((done) => setTimeout(done, 200));
         const made = await context.decodeAudioData(data);
         for (const [kind, list] of Object.entries(kinds)) { places[kind] = list; list.picture = made; }

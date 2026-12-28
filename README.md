@@ -15,7 +15,7 @@ Open that link in your headset's browser and press **Enter VR**.
   - **Enemies:** the one you pick appears in front of you. Six at once is the most. Nobody comes by himself, so you decide when the next fight starts.
   - **Friends:** a friend who only walks around (and runs away if you hurt him), a dummy that does nothing at all, a chicken, and a snake that bites when you come too close. All of them can be hurt and killed. **Clean up** sends everybody away.
   - **Avatar:** be one of the 15 people. A small figure next to the menu shows what you look like, and other players see you like that. The game remembers it.
-  - **Codes:** type a code to unlock something to wear. The codes so far: `PUG HAT` (a black hoodie and a cap with a pug on it), `GORILLA MASK` and `PUG MASK`. You can put it on and take it off on the avatar page.
+  - **Codes:** type a code to unlock something to wear. The codes so far: `PUG HAT` (a black hoodie and a cap with a pug on it), `GORILLA MASK`, `PUG MASK` and `COW MASK`. There are also two secret codes that are each for one player only: they are not in this repository, and nobody can get what they unlock by changing something in his own browser. You can put it on and take it off on the avatar page.
   - **Online:** see below.
   - **Maps:** go somewhere else. When you play together, everybody in your room comes along.
     - **Airfield:** the old runway you always start on.
@@ -26,7 +26,7 @@ Open that link in your headset's browser and press **Enter VR**.
 - **Playing online:** on the online page of the menu. Make a room and tell your friends the code, enter somebody else's code, or go into a public room. Up to six players fit in one room.
   - You see each other's whole body, with your real head and hands. You can hit, stab and cut each other. When you die, your body stays there and you wake up somewhere else.
   - Everybody can pick enemies, and everybody can fight, grab and cut the same ones. They go after whoever is nearest. With more players, fewer enemies fit in.
-  - To talk, press **Turn on microphone** on the start page before you enter VR. In a room with a code your voice is on, in a public room it is off until you turn it on. On the online page you can turn off all voices, or only one player's.
+  - **Talking:** the first time you enter VR, your browser asks for your microphone. Allow it, and everybody in your room hears you, also in a public room, and you hear them. Somebody who is further away sounds softer. On the online page of the menu you can turn your own voice off, all other voices, or only one player's. You can also turn your microphone on there later. Outside of a room nobody hears you.
   - You can't grab a living player, unless you are Bigfoot.
 - **Bats, maces and hammers:** a good hit on somebody's head knocks him out for a few seconds. A good hit on his leg takes it away from under him, and he limps after that. Hit his chest again and again, and it slowly opens: first you see his ribs, and in the end his lungs and his beating heart. He loses a lot of blood by then. It can happen to you too.
 - **Weight:** every weapon has its own. A heavy one follows your hand slowly, hangs down, swings on when you stop, and hits harder. Two hands make it a lot easier.
@@ -75,6 +75,7 @@ Open that link in your headset's browser and press **Enter VR**.
 - **Their punches:** jabs, crosses, hooks, uppercuts, overhands and body shots, aimed at your head, jaw, chest, ribs or belly. They wind up first, so you can step aside or duck.
 - **Body parts:** a hard swing of a sword or an axe takes off an arm, leg, hand, finger or head. The dagger needs more cuts. Hammers only smash, but skulls give way. With bare hands, hold him with one hand, pull at the part with the other, and keep pulling for one to three seconds. The rumble gets stronger the closer it is. If you rip off his head, his spine comes along.
 - **In half:** cut him through the middle, or grab his chest with one hand and his hips with the other and pull. His heart, lungs, liver, stomach and bowels fall out.
+- **Taking organs out:** as soon as you see inside somebody, you can reach in. When his chest is beaten open, grab his ribs and pull them away. Then take his heart or his lungs and pull: first they only give a bit, then they come out in your hand. Without his heart he dies. Out of half a body come more organs, and you can pull at the bowels that hang out. When the top of his head is off, you can take his brain.
 - **Bruises:** fists leave marks that get darker and swell, split his lip and give him a nosebleed.
 - **Slamming:** grab him by the head or neck and slam him against the table or the floor. It hurts him more every time, and his face loses its shape.
 - **Limping:** hit his knee, and he can't put his weight on that leg any more. Hit both, and he goes down.
@@ -96,7 +97,9 @@ The newer weapons come from [OpenGameArt](https://opengameart.org), also through
 
 Bigfoot's body is [Bigfoot Sasquatch Creature](https://mint.gg/free-3d-models/bigfoot-sasquatch-creature) from Mint, which is CC0 (public domain) and was made there with AI. For this game he got a skeleton and moves, longer arms, dark brown fur, hundreds of locks of hair, a mouth that opens, fangs and eyes.
 
-The Minotaur and his axes were made for this game too, and so were the coliseum, the chicken, the snake, the pug and gorilla masks, the pug cap, the hoodie, the boxing gloves, the Glock, the organs and the bones. The Minotaur's body and the hoodie started as MakeHuman models. The Glock is not made or approved by the company of that name.
+The king's crown is [Jeweled Gold Crown](https://mint.gg/free-3d-models/jeweled-gold-crown) from Mint, also CC0 and made there with AI. For this game it got smaller and simpler.
+
+The Minotaur and his axes were made for this game too, and so were the coliseum, the chicken, the snake, the pug, gorilla and cow masks, the pug cap, the hoodie, the boxing gloves, the Glock, the organs and the bones. The Minotaur's body and the hoodie started as MakeHuman models. The Glock is not made or approved by the company of that name.
 
 The sounds are CC0 (public domain) recordings from [OpenGameArt](https://opengameart.org), through zuujis-cc0, cut and mixed for this game: by StarNinjas, MedicineStorm, Zane Little Music, qubodup, artisticdude, rubberduck, thebardofblasphemy, pauliuw, mikeask, trazzz123, hc, TinyWorlds, EZduzziteh, Aharabada, Eldritch Grim, Tabasco, kurt, zer0_sol, SpringySpringo, Thimras (the birds), Nocturnal_Vanguard and StarNinjas (the crowd) and bart (the chains of the gate). The chicken, the snake and the falling casings were made with a synthesizer.
 

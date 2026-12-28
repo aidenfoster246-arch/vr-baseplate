@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // What you see when somebody's chest is beaten open: the wall of raw flesh, ribs, lungs and a heart that beats. The hole itself is
 // made in the shader (see `opening` in blood.js). Everything is in metres, in the rest pose.
 const RIBS = 5;
-const v1 = new THREE.Vector3();
+const v1 = new THREE.Vector3(), m1 = new THREE.Matrix4();
 
 let wall = null, ribs = null;
 /** The inside of his chest: a hollow half ball with folds, seen from the inside. */
@@ -106,7 +106,7 @@ export class Chest {
       holder.scale.set(by / half.x, by / half.y, by / half.z);
       holder.position.set(x, y, z);
       this.group.add(holder);
-      this.organs[name] = { holder, scale: holder.scale.clone() };
+      this.organs[name] = { holder, scale: holder.scale.clone(), home: holder.position.clone() };
     }
     this.beat = Math.random();
     bone.add(this.group);
@@ -130,6 +130,21 @@ export class Chest {
     Heart?.holder.scale.copy(Heart.scale).multiplyScalar(1 + push);
     const breath = lives > 0 ? 1 + 0.045 * Math.sin(this.beat * 1.9) : 0.94;
     for (const lung of [LungL, LungR]) lung?.holder.scale.copy(lung.scale).multiplyScalar(breath);
+  }
+
+  /** Where one of his organs belongs, in the room. */
+  placeOf(name, target) { return target.copy(this.organs[name].home).applyMatrix4(this.group.matrixWorld); }
+  /** Somebody pulls at an organ: it comes along this far (in the room), and without that it goes back. */
+  pullAt(name, by = null) {
+    const organ = this.organs[name];
+    if (!organ) return;
+    if (by) organ.holder.position.copy(this.placeOf(name, v1).add(by)).applyMatrix4(m1.copy(this.group.matrixWorld).invert());
+    else organ.holder.position.copy(organ.home);
+  }
+  /** It is taken out. */
+  take(name) {
+    this.organs[name]?.holder.removeFromParent();
+    delete this.organs[name];
   }
 
   remove() { this.group.removeFromParent(); }

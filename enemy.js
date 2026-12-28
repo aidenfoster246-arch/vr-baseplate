@@ -1,23 +1,23 @@
 import * as THREE from 'three';
-import { makeWounds } from './blood.js?v=25';
-import { Body } from './body.js?v=25';
-import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=25';
-import { Chest } from './chest.js?v=25';
-import { ORGANS, Spine, makeOrgan } from './innards.js?v=25';
-import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=25';
-import { skinTone } from './avatar.js?v=25';
-import { makeGloves } from './guns.js?v=25';
-import { Gashes, shareWounds } from './gashes.js?v=25';
-import { makePersonLookReal } from './looks.js?v=25';
-import { Piece } from './piece.js?v=25';
-import { flightHits, frame, reachTo } from './reach.js?v=25';
-import { Rope, makeTube } from './rope.js?v=25';
-import { Soak } from './soak.js?v=25';
-import { makeLimbs } from './limbs.js?v=25';
-import { Shape } from './shape.js?v=25';
-import { ATTACKS, makeBrain } from './minotaur.js?v=25';
-import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=25';
-import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=25';
+import { makeWounds } from './blood.js?v=26';
+import { Body } from './body.js?v=26';
+import { FROM_BACK, FROM_BELLY, KNEELING, shiftAt, stepAt } from './getup.js?v=26';
+import { Chest } from './chest.js?v=26';
+import { ORGANS, Spine, makeOrgan } from './innards.js?v=26';
+import { cutMesh, getReadyToCut, measureEdge, pieceOf, softCrotch } from './cutting.js?v=26';
+import { skinTone } from './avatar.js?v=26';
+import { makeGloves } from './guns.js?v=26';
+import { Gashes, shareWounds } from './gashes.js?v=26';
+import { makePersonLookReal } from './looks.js?v=26';
+import { Piece } from './piece.js?v=26';
+import { flightHits, frame, reachTo } from './reach.js?v=26';
+import { Rope, makeTube } from './rope.js?v=26';
+import { Soak } from './soak.js?v=26';
+import { makeLimbs } from './limbs.js?v=26';
+import { Shape } from './shape.js?v=26';
+import { ATTACKS, makeBrain } from './minotaur.js?v=26';
+import { MOVES, makeBrain as makeBigfoot } from './bigfoot.js?v=26';
+import { Skewer, TABLE, aroundTable, edgeFirst, keepOffTable } from './weapons.js?v=26';
 
 // One enemy: how he moves, fights, gets hurt, loses body parts and dies. Everything is in metres, seconds and health points.
 // The sizes and speeds are for a man of 1.86 m, and change with each one's own height and speed.
@@ -1540,6 +1540,8 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   /** The spot on him that is nearest to a hand, or null if nothing is in reach. */
   function near(at, reach, limbs_ = 1) {
     if (player || (brain && state !== 'dead')) return null; // you can't grab another player, and the Minotaur is much too strong
+    const inner = insideNear(at);
+    if (inner) return { gap: -0.1, take: (hand) => take(hand, at, inner) };
     let best = partAt(at, reach, limbs_);
     for (const piece of pieces) {
       const spot = piece.near(at, reach);
@@ -1558,6 +1560,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       get owner() { return enemy; },
       letGo() { drop(hold); },
     };
+    if (spot.inside || spot.gut) return reachIn(hold, handAt, spot);
     if (hold.piece) {
       hold.offset.lerpVectors(spot.a.at, spot.b.at, spot.t).sub(handAt).multiplyScalar(0.35); // the grip closes most of the gap
       hold.at.copy(handAt).add(hold.offset);
@@ -1591,6 +1594,148 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     return hold;
   }
 
+  // ---- reaching into him, when he is open: his organs come out in your hand
+  const taken = new Set();     // what isn't in him any more. A half body has more kidneys and bowels in the lower half: Kidney2 and Bowels2
+  const reaching = [];         // the hands that have something that is still in him: their hold has `inside` or `gut`
+  let gutsUntil = -9;          // somebody just pulled at his bowels: they still move
+  const LOOSE_AT = 0.07;       // this far you pull until it comes out
+  /** What you can get at now: { key, at (in the room), way (out of him), reach }. */
+  function insides() {
+    const all = [];
+    if (chest?.open > 0) {
+      const way = new THREE.Vector3(0, 0, Math.sign(chestAt.z) || 1).transformDirection(matrix.multiplyMatrices(bones.spine_03.matrixWorld, restInverse.spine_03));
+      if (chest.open < 0.55) all.push({ key: 'Ribs', at: chest.group.getWorldPosition(new THREE.Vector3()).addScaledVector(way, 0.09 * size), way, reach: 0.12 }); // first his ribs have to go
+      else for (const key of ['Heart', 'LungL', 'LungR']) if (chest.organs[key]) all.push({ key, at: chest.placeOf(key, new THREE.Vector3()), way, reach: key === 'Heart' ? 0.12 : 0.13 });
+    }
+    if (halved) for (const [bone, keys] of [['spine_02', ['Heart', 'LungL', 'LungR']], ['pelvis', ['Kidney2', 'Bowels2']]]) {
+      const key = keys.find((one) => !taken.has(one)), cut = key && stumps.find((one) => one.part === 'waist' && one.bone === bone && !one.piece);
+      if (cut) all.push({ key, at: cut.at.clone().applyMatrix4(bones[bone].matrixWorld), way: cut.way.clone().transformDirection(bones[bone].matrixWorld), reach: 0.13 });
+    }
+    const skull = !taken.has('Brain') && brainIn();
+    if (skull) all.push({ key: 'Brain', at: skull.localToWorld(skull.geometry.boundingSphere.center.clone()), way: UP.clone().transformDirection(skull.matrixWorld), reach: 0.11, mesh: skull });
+    return all;
+  }
+  /** The brain that you see in his open head, also when that head came off. */
+  function brainIn() {
+    if (!topless) return null;
+    for (const list of [caps, ...pieces.map((piece) => piece.caps)]) for (const { model } of list) {
+      if (model.name !== 'StumpSkull') continue;
+      let found = null;
+      model.traverse((one) => { if (one.isMesh && one.material.name === 'Brain') found = one; });
+      if (found) { if (!found.geometry.boundingSphere) found.geometry.computeBoundingSphere(); return found; }
+    }
+    return null;
+  }
+  /** What your hand gets in there: an organ, or a loop of his bowels that hangs out. */
+  function insideNear(at) {
+    let best = null;
+    if (chest?.open > 0 || halved || topless) for (const one of insides()) {
+      if (reaching.some((hold) => hold.inside?.key === one.key)) continue;
+      const far = one.at.distanceTo(at);
+      if (far > one.reach * size || a.subVectors(at, one.at).dot(one.way) < -0.045 * size) continue; // not through his back
+      if (!best || far < best.far) best = { inside: one, far };
+    }
+    if (best) return best;
+    ropesOf().forEach((one, n) => {
+      if (!one || one.rope.held) return;
+      one.rope.points.forEach((p, index) => { const far = p.at.distanceTo(at); if (index && far < 0.055 && (!best || far < best.far)) best = { gut: { one, n, index }, far }; });
+    });
+    return best;
+  }
+  const ropesOf = () => [guts, ...moreGuts];
+  function reachIn(hold, handAt, { inside, gut }) {
+    hold.at.copy(handAt);
+    if (inside) hold.inside = { key: inside.key, start: handAt.clone().sub(inside.at) };
+    else { hold.gut = gut; gut.one.rope.held = { index: gut.index, at: hold.at }; }
+    reaching.push(hold);
+    pain = 1;
+    noise('squish', handAt, 0.7);
+    return hold;
+  }
+  function letGoInside(hold) {
+    reaching.splice(reaching.indexOf(hold), 1);
+    if (hold.inside) chest?.pullAt(hold.inside.key);
+    if (hold.gut) hold.gut.one.rope.held = null;
+    hold.inside = hold.gut = null;
+    hold.pulling = hold.torn = 0;
+  }
+  /** Your hand pulls at something inside him. */
+  function moveInside() {
+    const open = insides();
+    for (const hold of [...reaching]) {
+      if (hold.gut) {
+        const { one, n, index } = hold.gut, { rope } = one, long = rope.points.length - 1;
+        const pulls = Math.max(rope.first ? rope.first.distanceTo(hold.at) / (rope.gap * index) : 0, rope.last ? rope.last.distanceTo(hold.at) / (rope.gap * Math.max(long - index, 1)) : 0);
+        hold.pulling = hold.torn = THREE.MathUtils.clamp((pulls - 0.8) * 2.5, 0, 1);
+        if (rope.last && rope.last.distanceTo(hold.at) > rope.gap * Math.max(long - index, 1) * 1.15) freeGut(n, true);
+        if (rope.first && rope.first.distanceTo(hold.at) > rope.gap * index * 1.15) { freeGut(n, false); hold.ripped = true; }
+        continue;
+      }
+      const one = open.find(({ key }) => key === hold.inside.key);
+      if (!one) { letGoInside(hold); continue; }                        // somebody else has it, or it fell out
+      const by = new THREE.Vector3().subVectors(hold.at, one.at).sub(hold.inside.start), far = by.length() / (LOOSE_AT * size);
+      hold.pulling = hold.torn = THREE.MathUtils.clamp(far, 0, 1);
+      if (far < 1) { if (one.key !== 'Ribs') chest?.pullAt(one.key, by.multiplyScalar(0.8)); continue; }
+      if (one.key === 'Ribs') { // they break, and his chest is open
+        reaching.splice(reaching.indexOf(hold), 1);
+        hold.inside = null;
+        hold.ripped = true;
+        openChest(chestAt.clone(), 0.62);
+        noise('crunch', one.at, 1.2); tell('noise', 'crunch', one.at, 1.2, 1);
+        blood.spray(one.at, one.way, one.way, 1, 'sever');
+        blood.chunks(one.at, one.way, UP, 8, 0.013, 5);
+        hurt('spine_03', 40, one.way, 0.6, true);
+        continue;
+      }
+      const tag = newTag(), piece = takeOut(one.key, tag, hold.at.clone());
+      if (!piece) { letGoInside(hold); continue; }
+      tell('organ', one.key, tag, hold.at);
+      reaching.splice(reaching.indexOf(hold), 1);
+      const spot = piece.near(hold.at, 9);
+      hold.inside = null;
+      hold.piece = piece;
+      hold.link = { a: spot.a, b: spot.b, t: spot.t, at: hold.at };
+      hold.pulling = 0;
+      hold.ripped = true;
+      piece.hold(hold.link, hold.hand);
+      loose_.push(hold);
+    }
+  }
+  /** One end of his hanging bowels comes loose. */
+  function freeGut(n, end) {
+    const one = ropesOf()[n];
+    if (!one || (end ? one.torn : one.free)) return;
+    if (end) one.torn = true; else one.free = true;
+    one.rope[end ? 'last' : 'first'] = null;
+    gutsUntil = lived + 5;
+    tell('gut', n, end);
+    const { at } = one.rope.points.at(end ? -1 : 0);
+    noise('squish', at, 1);
+    hush(() => { blood.spray(at, UP, UP, 0.5, 'stab'); blood.chunks(at, UP, UP, 3, 0.012, 1); });
+  }
+  /** An organ comes out of him. `at` is where the hand has it. */
+  function takeOut(key, tag, at) {
+    const name = key.replace(/\d/, ''), model = gore?.getObjectByName(name === 'Brain' ? 'WholeBrain' : name);
+    if (taken.has(key) || !ORGANS[name] || !model?.isMesh || pieces.length > 30) return null;
+    if (key === 'Brain') { const mesh = brainIn(); if (mesh) mesh.visible = false; }
+    taken.add(key);
+    chest?.take(key);
+    const from = { Brain: 'head', Kidney: 'pelvis', Bowels: 'pelvis' }[name] ?? 'spine_03';
+    const turned = new THREE.Matrix4().extractRotation(matrix.multiplyMatrices(bones[from].matrixWorld, restInverse[from])).setPosition(at);
+    const piece = makeOrgan({ scene, model, name, place: turned, speed: new THREE.Vector3(), size, floorAt, tag });
+    pieces.push(piece);
+    noise('rip', at, 0.9, 1.1);
+    noise('squish', at, 1);
+    const out = a.subVectors(at, place(from, b)).normalize().clone();
+    hush(() => { blood.spray(at, out, UP, 1, 'sever'); blood.chunks(at, out, UP, 6, 0.012, 1); blood.pool(at.x, at.z, 0.6); });
+    if (puppet || state === 'dead') return piece;
+    pain = 1;
+    voice('pain', 1.4);
+    if (key === 'Heart' || !(chest?.organs.LungL || chest?.organs.LungR)) bleedOut(false, key === 'Heart' ? 1.6 : 3.2, { bone: bones.spine_03, local: at.clone().applyMatrix4(new THREE.Matrix4().copy(bones.spine_03.matrixWorld).invert()), outward: out.clone().transformDirection(new THREE.Matrix4().copy(bones.spine_03.matrixWorld).invert()) });
+    else lose(30);
+    return piece;
+  }
+
   /** Half a body lies firmly in your hand: only what belongs to that half turns with it. */
   function firmHalf(link) {
     if (!link?.grip) return;
@@ -1621,8 +1766,9 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   }
 
   function drop(hold) {
+    if (reaching.includes(hold)) return letGoInside(hold);
     if (loose_.includes(hold)) loose_.splice(loose_.indexOf(hold), 1);
-    if (hold.piece) hold.piece.holds = hold.piece.holds.filter((one) => one !== hold.link);
+    if (hold.piece) { hold.piece.holds = hold.piece.holds.filter((one) => one !== hold.link); hold.piece.still = 0; } // it falls, also when your hand was very still
     else {
       flesh.holds = flesh.holds.filter((one) => one !== hold.link);
       const i = holds.indexOf(hold);
@@ -2000,7 +2146,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
   const spills = [];
   /** `from` is the half they come out of, `at` and `way` the hole (in the rest pose), `list` which organs. */
   function spill(list, from, at, way, fly, tag) {
-    list.forEach((name, i) => spills.push({ name, from, at: at.clone(), way: way.clone(), fly: fly.clone(), tag: tag + i + 1, wait: 0.04 + i * 0.13 }));
+    list.forEach((name, i) => { if (taken.has(name)) return; taken.add(name); chest?.take(name); spills.push({ name, from, at: at.clone(), way: way.clone(), fly: fly.clone(), tag: tag + i + 1, wait: 0.04 + i * 0.13 }); });
   }
   function moveSpills(seconds) {
     for (const one of [...spills]) {
@@ -2122,17 +2268,17 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
 
   const moreGuts = [];
   function moveGuts(seconds) {
-    for (const { rope, tube, half, at, first } of moreGuts) {
-      rope.first = first.copy(at).applyMatrix4(matrix.multiplyMatrices(bones[half].matrixWorld, restInverse[half]));
+    for (const { rope, tube, half, at, first, free } of moreGuts) {
+      rope.first = free ? null : first.copy(at).applyMatrix4(matrix.multiplyMatrices(bones[half].matrixWorld, restInverse[half]));
       rope.update(seconds);
       tube.draw();
     }
     if (!guts) return;
     const { rope, tube, at, first, last } = guts;
-    rope.first = first.copy(at).applyMatrix4(matrix.multiplyMatrices(bones.pelvis.matrixWorld, restInverse.pelvis));
+    rope.first = guts.free ? null : first.copy(at).applyMatrix4(matrix.multiplyMatrices(bones.pelvis.matrixWorld, restInverse.pelvis));
     rope.last = guts.torn ? null : last.copy(at).applyMatrix4(matrix.multiplyMatrices(bones.spine_02.matrixWorld, restInverse.spine_02));
     rope.update(seconds);
-    if (!guts.torn && rope.first.distanceTo(last) > rope.gap * (rope.points.length - 1) * 1.12) {
+    if (!guts.torn && rope.first && rope.first.distanceTo(last) > rope.gap * (rope.points.length - 1) * 1.12) {
       guts.torn = true;
       hush(() => blood.spray(last, UP, UP, 0.5, 'stab'));
     }
@@ -3529,7 +3675,8 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     trail();
     footsteps(headAt);
     pump(seconds);
-    if (!asleep && sinking === 0) moveGuts(seconds);
+    if (reaching.some((hold) => hold.gut)) gutsUntil = lived + 5;
+    if ((!asleep || lived < gutsUntil) && sinking === 0) moveGuts(seconds);
     limbs?.update(seconds);
     chest?.update(seconds, state === 'dead' ? 0 : THREE.MathUtils.clamp(health / person.health, 0.15, 1));
     if (chestLeak && state !== 'dead' && Math.random() < seconds * 14) { // it pours out
@@ -3537,6 +3684,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
       allBlood.drop(a.addScaledVector(UP, -0.05), b.set(random(-0.3, 0.3), random(-0.4, 0.2), random(-0.3, 0.3)), random(0.003, 0.006));
     }
     if (spills.length) moveSpills(seconds);
+    if (reaching.length) moveInside();
     if (sinking === 0) for (const piece of pieces) piece.update(seconds);
 
     place('neck_01', a);
@@ -3649,6 +3797,8 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     breakBone: (part, out, opens) => { if (!broken[part] && SIDES.some((one) => one.part === part)) breakNow(part, out, opens); },
     tear: tearNow,
     open: (at, open) => openChest(at.clampLength(0, 1.1), THREE.MathUtils.clamp(open, 0.01, 1)),
+    organ: (key, tag, at) => { if (/^(Heart|Lung[LR]|Kidney2|Bowels2|Brain)$/.test(key)) takeOut(key, tag, at); },
+    gut: (n, end) => freeGut(n, !!end),
     '!sleep': (seconds) => { if (state !== 'dead') { slept = lived; sleep(THREE.MathUtils.clamp(seconds, 0, 6)); } },
     '!sweep': (left, swing, power, heavy) => sweep(left ? 'l' : 'r', swing.clampLength(0, 1), THREE.MathUtils.clamp(power, 0, 1), !!heavy),
     lame: (l, r) => { lame.l = THREE.MathUtils.clamp(l, 0, 1); lame.r = THREE.MathUtils.clamp(r, 0, 1); },
@@ -3782,7 +3932,7 @@ export function makeEnemy({ person, gltf, gore, scene, renderer, blood: allBlood
     },
     /** Lets a dead body sink into the floor. Not while you hold it. */
     sink() { if (!enemy.held) sinking ||= 0.001; },
-    get held() { return holds.length > 0 || pieces.some((piece) => piece.holds.length > 0); },
+    get held() { return holds.length > 0 || reaching.length > 0 || pieces.some((piece) => piece.holds.length > 0); },
     get sunk() { return sinking > SINKS_FOR; },
     get state() { return state; },
     get health() { return health; },

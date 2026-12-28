@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { handFrame } from './realhands.js?v=25';
-import { TABLE } from './weapons.js?v=25';
-import { reach } from './solids.js?v=25';
+import { handFrame } from './realhands.js?v=26';
+import { TABLE } from './weapons.js?v=26';
+import { reach } from './solids.js?v=26';
 
 // The Glock 19 and the boxing gloves. Everything is in metres and seconds. Seen from the gun, X is where it points, Y is up and Z is right.
 const ROUNDS = 15;

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { JOINTS } from './body.js?v=25';
-import { makeNet } from './net.js?v=25';
-import { isOwner } from './owner.js?v=25';
-import { cleanName, numberName } from './names.js?v=25';
-import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=25';
-import { KINDS } from './weapons.js?v=25';
-import { torn } from './limbs.js?v=25';
-import { WEARS } from './avatar.js?v=25';
+import { JOINTS } from './body.js?v=26';
+import { makeNet } from './net.js?v=26';
+import { proves } from './only.js?v=26';
+import { cleanName, numberName } from './names.js?v=26';
+import { ANYONE, GIANT, LOOKS, PEOPLE } from './people.js?v=26';
+import { KINDS } from './weapons.js?v=26';
+import { torn } from './limbs.js?v=26';
+import { WEARS } from './avatar.js?v=26';
 
 // Playing together: how you see the others, how they see you, the enemies you share, and your voices. net.js does the connection.
 // Everything is in metres and seconds.
@@ -20,10 +20,11 @@ const MOST_THINGS = 14;         // enemies and bodies together
 const REMEMBERS = 90;           // the wounds a newcomer still gets to see on somebody
 const KIND_LIST = Object.keys(KINDS);
 const STATES = ['waiting', 'hunting', 'punching', 'hurt', 'down', 'rising', 'crawling', 'dying', 'dead'];
-const STAYS = /^(wound|sever|halve|chop|breakBone|dent|change|soak_mark|beast|open)$/; // what somebody who comes later also has to know
+const STAYS = /^(wound|sever|halve|chop|breakBone|dent|change|soak_mark|beast|open|organ|gut)$/; // what somebody who comes later also has to know
 const DECIDES = /^(dying|breakBone|tear|lame)$/;                                    // what only his own headset can decide
 const UP = new THREE.Vector3(0, 1, 0);
 
+const LOUD = 1.9;              // how loud voices are
 const short = (x) => Math.round(x * 1e4) / 1e4;
 /** Makes something ready to send. Places and directions become three numbers. */
 const pack = (x) => (x?.isVector3 ? [short(x.x), short(x.y), short(x.z)] : typeof x === 'number' ? short(x) : x ?? null);
@@ -40,7 +41,7 @@ function unpack(x) {
 // With a ? it can be left out.
 const TAKES = Object.entries({
   spray: 'vvvns?', chunks: 'vvvnn?n?', soak_mark: 'vvvnnn?', soak_stream: 'vvnn', soak_soakFrom: 'ovvvnn', wound: 'novvvnnnnbs?', dent: 'vvnn', bleed: 'ovvvnnn',
-  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', open: 'vn', hurl: 'vv', '!sleep': 'n', '!sweep': 'bvnb', beast: 'sn?n?', '!beast': 'sn?n?', '!limb': 'sn', dying: 'bnno?v?v?',
+  change: 'nn?n?bn?', sever: 'onvvbsnn', halve: 'nvvb?n?', chop: 'nnnvnn', breakBone: 'sv?b', tear: 'on', lame: 'nn', open: 'vn', organ: 'snv', gut: 'nb', hurl: 'vv', '!sleep': 'n', '!sweep': 'bvnb', beast: 'sn?n?', '!beast': 'sn?n?', '!limb': 'sn', dying: 'bnno?v?v?',
   '!hurt': 'onvnb?n?', '!kicked': 'ovn', '!shove': 'ovn', '!vital': 's', '!breakBone': 'sv?', noise: 'svnn', pound: 'vnn', '!lose': 'n', '!pulledOut': 'n', '!bleedOut': 'bno?v?v?', '!holdOnto': 'ovvon',
 }).reduce((all, [what, types]) => all.set(what, types.match(/.\??/g)), new Map());
 const isId = (x) => Number.isInteger(x) && x > 0 && x < 65536;
@@ -90,7 +91,7 @@ class Track {
  * `struck(damage, zone, from)` is called when somebody hits you, `say` shows a message in your menu, `changed` is called when
  * the page of the menu has to be drawn again, and `moveTo(place, look)` puts you somewhere else.
  */
-export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null, myName = () => '', proof = () => null }) {
+export function makeOnline({ scene, head, player, me, grips, weapons, crowd, health, struck, blockedAt, noise, say, changed, moveTo, maimed = () => {}, bang = () => {}, carry = () => {}, rip = () => {}, map = null, myName = () => '', proof = () => null, askMic = async () => false }) {
   let mapTurn = 0;             // how often somebody chose another map in this room: the last choice counts
   const others = new Map();    // the other players, by the name of their connection
   const things = new Map();    // every enemy and body, by number: { id, owner, enemy, queue, out, log, track }
@@ -104,7 +105,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion();
 
   const net = makeNet({
-    hello: () => ({ name: myName(), look, proof: look === GIANT ? proof(net.me) : undefined, wear, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
+    hello: () => ({ name: myName(), look, proof: look === GIANT ? proof('owner', net.me) : undefined, wear, crown: wear === 'crown' ? proof('crown', net.me) : undefined, limbs: me.limbs?.write() ?? null, body: bodyId, size: short(me.size), alive, mic: net.talking, map: map?.now, turn: mapTurn }),
     joined, left, message, voice,
     info: gotInfo,
     move: gotMove,
@@ -199,7 +200,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   // ---------------------------------------------------------------- the other players
 
   function joined(id, info) {
-    const other = { id, look: 0, body: 0, size: 1, avatar: null, thing: null, track: new Track(), now: {}, lag: null, weapon: null, kind: -1, label: makeLabel(), voice: null, silent: false, talks: false, holds: new Map(), alive: true, eyes: new THREE.Vector3(), spots: Array.from({ length: 4 }, () => new THREE.Vector3()) };
+    const other = { id, look: 0, body: 0, size: 1, avatar: null, thing: null, track: new Track(), now: {}, lag: null, weapon: null, kind: -1, may: {}, signs: {}, label: makeLabel(), voice: null, silent: false, talks: false, holds: new Map(), alive: true, eyes: new THREE.Vector3(), spots: Array.from({ length: 4 }, () => new THREE.Vector3()) };
     others.set(id, other);
     scene.add(other.label.sprite);
     gotInfo(id, info);
@@ -216,16 +217,19 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     if (!other) return;
     const before = `${nameOf(other)} ${other.talks}`;
     other.name = cleanName(info.name);
-    if (info.look === GIANT && !other.owner) { // only the owner of the game can be Bigfoot. Is it really him?
+    // Bigfoot is only for the owner of the game, and the crown for one other player. Is it really him?
+    for (const [what, wants, sign] of [['owner', info.look === GIANT, info.proof], ['crown', info.wear === 'crown', info.crown]]) {
+      if (!wants || !sign || other.may[what] === true) continue;
       other.waits = info;
-      if (info.proof && other.proof !== info.proof) {
-        other.proof = info.proof;
-        other.owner = null;
-        isOwner(id, info.proof).then((yes) => { if (others.get(id) !== other) return; other.owner = yes; gotInfo(id, other.waits); });
+      if (other.signs[what] !== sign) {
+        other.signs[what] = sign;
+        other.may[what] = null;
+        proves(what, id, sign).then((yes) => { if (others.get(id) !== other) return; other.may[what] = yes; gotInfo(id, other.waits); });
       }
-      if (info.proof && other.owner === null) return;
-    } else if (LOOKS[info.look]) other.look = info.look;
-    other.wear = WEARS.some((one) => one.key === info.wear) ? info.wear : 'none';
+      if (other.may[what] === null) return;
+    }
+    if (LOOKS[info.look] && (info.look !== GIANT || other.may.owner)) other.look = info.look;
+    other.wear = WEARS.some((one) => one.key === info.wear) && (info.wear !== 'crown' || other.may.crown) ? info.wear : 'none';
     if (Array.isArray(info.limbs)) other.lost = info.limbs.slice(0, 8);
     other.talks = !!info.mic;
     // everybody in a room is on the same map
@@ -262,7 +266,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       crowd.players.push(avatar);
       if (other.lost) avatar.limbs?.read(other.lost);
       for (const item of thing.queue.splice(0)) run(thing, item);
-    }, 'fight', other.wear);
+    }, 'fight', other.look === GIANT ? 'none' : other.wear);
   }
 
   function left(id) {
@@ -676,9 +680,9 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       audio.srcObject = stream;
       audio.play?.().catch(() => {});
       const source = sound.createMediaStreamSource(stream), panner = sound.createPanner(), volume = sound.createGain(), meter = sound.createAnalyser();
-      Object.assign(panner, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 2, rolloffFactor: 0.7, maxDistance: 100 });
+      Object.assign(panner, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 3, rolloffFactor: 0.45, maxDistance: 100 }); // you still understand each other from far away
       meter.fftSize = 256;
-      volume.gain.value = net.deaf || other.silent ? 0 : 1.5;
+      volume.gain.value = net.deaf || other.silent ? 0 : LOUD;
       source.connect(meter);
       source.connect(volume).connect(panner).connect(sound.destination);
       other.voice = { audio, source, panner, volume, meter, data: new Uint8Array(256) };
@@ -692,9 +696,10 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     other.voice.audio.srcObject = null;
     other.voice = null;
   }
-  const setVolumes = () => { for (const other of others.values()) if (other.voice) other.voice.volume.gain.value = net.deaf || other.silent ? 0 : 1.5; };
+  const setVolumes = () => { for (const other of others.values()) if (other.voice) other.voice.volume.gain.value = net.deaf || other.silent ? 0 : LOUD; };
   function listen() {
     if (!sound) return;
+    if (sound.state === 'suspended') sound.resume?.();
     const { listener } = sound;
     head.getWorldPosition(v1);
     head.getWorldQuaternion(q1);
@@ -712,8 +717,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
   const DIGITS = [...'0123456789'].map((name) => ({ key: 'digit', name, big: true }));
   const items = () => {
     if (typing !== null) return [...DIGITS, { key: 'erase', name: 'Erase', note: 'the last number' }, { key: 'stop', name: 'Back', note: 'no code' }];
-    const micItem = net.hasMic ? { key: 'mic', name: net.talking ? 'Your voice is on' : 'Your voice is off', note: net.talking ? 'pick: they can\'t hear you' : 'pick: talk to the others', on: net.talking }
-      : { key: 'nomic', name: 'No microphone', note: 'turn it on before you enter VR' };
+    const micItem = net.hasMic && !net.room ? { key: 'micready', name: 'Microphone is on', note: 'in a room, everybody hears you', on: true } : net.hasMic ? { key: 'mic', name: net.talking ? 'Your voice is on' : 'Your voice is off', note: net.talking ? 'pick: they can\'t hear you' : 'pick: talk to the others', on: net.talking }
+      : { key: 'nomic', name: 'Turn on microphone', note: 'so the others can hear you' };
     const nameItem = { key: 'name', name: myName() ? `You: ${myName()}` : 'Your name', note: myName() ? 'pick: change your name' : 'type it, so the others see it' };
     if (!net.room) return [
       { key: 'create', name: 'Make a room', note: 'you get a code for your friends' },
@@ -739,8 +744,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     await how();
     if (!net.room || net.room === before) return changed();
     arrives = net.players.size > 0; // you get a place next to somebody
-    net.talk(!!net.room.code);  // with friends your voice is on. With strangers you decide yourself
-    say(net.room.code ? `Your code: ${net.room.code}` : `You are in public room ${net.room.open}`);
+    net.talk(true);
+    say(`${net.room.code ? `Your code: ${net.room.code}` : `You are in public room ${net.room.open}`}. ${net.hasMic ? 'Everybody here can hear you' : 'Your microphone is off'}`);
     changed();
   }
 
@@ -768,7 +773,8 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       case 'erase': typing = typing.slice(0, -1); return `Code: ${typing}${'–'.repeat(5 - typing.length)}`;
       case 'stop': typing = null; changed(); return null;
       case 'mic': net.talk(!net.talking); net.hello(); changed(); return net.talking ? 'They can hear you' : 'They can\'t hear you';
-      case 'nomic': return 'Turn it on before you enter VR';
+      case 'micready': return 'As soon as you are in a room, the others hear you';
+      case 'nomic': askMic().then((yes) => { say(!yes ? 'Not allowed. Leave VR, and press the microphone button' : net.room ? 'They can hear you now' : 'Your microphone is on'); changed(); }); return 'Is your microphone allowed?';
       case 'deaf': net.setDeaf(!net.deaf); setVolumes(); changed(); return net.deaf ? 'You hear nobody' : 'You hear the others';
       case 'player': {
         const other = others.get(item.id);
@@ -811,7 +817,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
     limbs(by = null, s = 'r') { if (net.room && others.size) net.send({ t: 'limbs', l: me.limbs.write(), ...(by ? { by, s } : null) }); },
     /** You fired a gun. */
     fired(from, way) { if (net.room && others.size) net.send({ t: 'bang', f: pack(from), w: pack(way) }); },
-    setMic(stream) { net.setMic(stream); changed(); },
+    setMic(stream) { net.setMic(stream); if (net.room) net.hello(); changed(); },
     /** Everybody an enemy can go after: you and the other players. */
     targets(headAt, hit, guards, carry = null, moves = null, more = {}) {
       all.length = 0;
@@ -855,7 +861,7 @@ export function makeOnline({ scene, head, player, me, grips, weapons, crowd, hea
       clock += seconds;
       for (const weapon of [...leaving]) { weapon.update(seconds); if (weapon.finished) leaving.splice(leaving.indexOf(weapon), 1); }
       if (!net.room) return;
-      proof(net.me);
+      for (const what of ['owner', 'crown']) proof(what, net.me); // so they are ready when somebody comes in
       if (health.knockedOut && !out && alive && others.size) die();
       out = health.knockedOut;
       for (const other of others.values()) showPlayer(other, seconds);

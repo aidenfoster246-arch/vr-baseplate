@@ -14,6 +14,7 @@ export class Rope {
     this.points = Array.from({ length: count }, (_, i) => ({ at: new THREE.Vector3(), old: new THREE.Vector3(), light: i === count - 1 ? 1 / heavy : 1, thick: i === count - 1 ? endThick : thick }));
     this.first = null;         // a place in the room where it is fixed
     this.last = null;
+    this.held = null;         // a hand that holds it somewhere: { index, at }
     this.left = 0;
     this.tight = 0;            // how hard it is pulled
   }
@@ -28,7 +29,7 @@ export class Rope {
     this.left = Math.min(this.left + seconds - steps * STEP, STEP);
     const list = this.points, end = list[list.length - 1];
     // a fast hand: the fixed end goes along in small steps
-    const from = v3.copy(list[0].at).clone(), to = this.last && end.at.clone();
+    const from = v3.copy(list[0].at).clone(), to = this.last && end.at.clone(), grab = this.held && list[this.held.index], was = grab?.at.clone();
     for (let s = 1; s <= steps; s++) {
       for (const p of list) {
         v1.subVectors(p.at, p.old).multiplyScalar(this.damp).clampLength(0, 0.22);
@@ -39,12 +40,13 @@ export class Rope {
       for (let round = 0; round < 10; round++) {
         if (this.first) list[0].at.lerpVectors(from, this.first, s / steps);
         if (this.last) end.at.lerpVectors(to, this.last, s / steps);
+        if (grab) grab.at.lerpVectors(was, this.held.at, s / steps);
         for (let i = 0; i + 1 < list.length; i++) {
           const a = list[i], b = list[i + 1];
           v1.subVectors(b.at, a.at);
           const now = v1.length() || 0.0001;
           if (now < this.gap) continue;       // it can be slack, but not longer
-          const wa = i === 0 && this.first ? 0 : a.light, wb = b === end && this.last ? 0 : b.light;
+          const wa = (i === 0 && this.first) || a === grab ? 0 : a.light, wb = (b === end && this.last) || b === grab ? 0 : b.light;
           v1.multiplyScalar((now - this.gap) / now / (wa + wb || 1));
           a.at.addScaledVector(v1, wa);
           b.at.addScaledVector(v1, -wb);

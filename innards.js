@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Piece } from './piece.js?v=25';
+import { Piece } from './piece.js?v=26';
 
 // What is inside: a spine that hangs on a torn off head, and organs that fall out of somebody who is torn in half. In metres.
 const GRAVITY = 9.8;
@@ -145,6 +145,7 @@ export const ORGANS = {
   LungL: { bone: 'spine_03', at: [0.075, 0.03, 0.0], half: [0.05, 0.10, 0.06], round: 0.045 },
   LungR: { bone: 'spine_03', at: [-0.075, 0.03, 0.0], half: [0.05, 0.10, 0.06], round: 0.045 },
   Heart: { bone: 'spine_03', at: [0.02, -0.01, 0.045], half: [0.035, 0.055, 0.035], round: 0.034 },
+  Brain: { bone: 'head', at: [0, 0.10, 0], half: [0.062, 0.050, 0.078], round: 0.050 },
 };
 
 /** An organ on its own: it falls, rolls, wobbles, and you can pick it up like any other loose part. */

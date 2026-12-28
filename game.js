@@ -1,31 +1,31 @@
 import * as THREE from 'three';
-import { makeBlood } from './blood.js?v=25';
-import { Chest } from './chest.js?v=25';
-import { makeRocks } from './rocks.js?v=25';
-import { MAPS, makeMaps } from './maps.js?v=25';
-import { torn } from './limbs.js?v=25';
-import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=25';
-import { makeCrowd } from './crowd.js?v=25';
-import { makeHands } from './hands.js?v=25';
-import { makeHealth } from './health.js?v=25';
-import { dress, makeAvatars } from './avatar.js?v=25';
-import { makeGiant, palmOf } from './giant.js?v=25';
-import { makeGuns } from './guns.js?v=25';
-import { makeHint } from './hint.js?v=25';
-import { makeMe } from './me.js?v=25';
-import { makeMenu } from './menu.js?v=25';
-import { cleanName, makeNames } from './names.js?v=25';
-import { makeOwner } from './owner.js?v=25';
-import { makeOnline } from './online.js?v=25';
-import { EDGE_TURNED } from './enemy.js?v=25';
-import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=25';
+import { makeBlood } from './blood.js?v=26';
+import { Chest } from './chest.js?v=26';
+import { makeRocks } from './rocks.js?v=26';
+import { MAPS, makeMaps } from './maps.js?v=26';
+import { torn } from './limbs.js?v=26';
+import { blocks, hits as hitsWall, into, keepOut } from './solids.js?v=26';
+import { makeCrowd } from './crowd.js?v=26';
+import { makeHands } from './hands.js?v=26';
+import { makeHealth } from './health.js?v=26';
+import { dress, makeAvatars } from './avatar.js?v=26';
+import { makeGiant, palmOf } from './giant.js?v=26';
+import { makeGuns } from './guns.js?v=26';
+import { makeHint } from './hint.js?v=26';
+import { makeMe } from './me.js?v=26';
+import { makeMenu } from './menu.js?v=26';
+import { cleanName, makeNames } from './names.js?v=26';
+import { makeOnly } from './only.js?v=26';
+import { makeOnline } from './online.js?v=26';
+import { EDGE_TURNED } from './enemy.js?v=26';
+import { ANIMALS, EVERYONE, GIANT, PEOPLE } from './people.js?v=26';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makeRealHands } from './realhands.js?v=25';
-import { drawOnce, sendNext } from './smooth.js?v=25';
-import { makeSound } from './sound.js?v=25';
-import { makeSparks } from './sparks.js?v=25';
-import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=25';
-import { SUN, makeWorld } from './world.js?v=25';
+import { makeRealHands } from './realhands.js?v=26';
+import { drawOnce, sendNext } from './smooth.js?v=26';
+import { makeSound } from './sound.js?v=26';
+import { makeSparks } from './sparks.js?v=26';
+import { KINDS, TABLE, crossing, edgeFirst, keepOffTable, makeWeapons, moveTable } from './weapons.js?v=26';
+import { SUN, makeWorld } from './world.js?v=26';
 
 // Change these to tune how the game feels. Everything is in metres.
 const WALK_SPEED = 7.5;       // metres per second at full thumbstick
@@ -617,7 +617,9 @@ const health = makeHealth(head, () => {
 });
 
 // --- The owner of the game: only this player can be Bigfoot
-const owner = makeOwner({ changed: () => { avatars.owned(); menu.change(AVATAR, avatars.items()); online.renamed(); }, signed: () => online.renamed() });
+const owner = makeOnly('owner', { changed: () => { avatars.owned(); menu.change(AVATAR, avatars.items()); online.renamed(); }, signed: () => online.renamed() });
+// The king's crown is for one player
+const crown = makeOnly('crown', { changed: () => { avatars.crowned(); menu.change(AVATAR, avatars.items()); online.renamed(); }, signed: () => online.renamed() });
 
 // --- Your own name
 const names = makeNames({ changed: () => { online.renamed(); if (nameField.value !== names.name && document.activeElement !== nameField) nameField.value = names.name; } });
@@ -629,7 +631,7 @@ nameField.addEventListener('keydown', (event) => { if (event.key === 'Enter') na
 
 // --- Playing together
 const online = makeOnline({
-  myName: () => names.name, proof: (id) => owner.proof(id),
+  myName: () => names.name, proof: (what, id) => (what === 'owner' ? owner : crown).proof(id), askMic: () => turnOnMic(),
   scene, head, player, me, grips, weapons, crowd, health,
   struck: hitYou,
   blockedAt: (at) => { const [weapon] = weapons.all.filter((one) => one.hands.length); clang(at, 1, true, weapon); weapon?.knock(clangWay.subVectors(headAt, at).setLength(5)); },
@@ -646,7 +648,7 @@ const online = makeOnline({
 
 // --- Who you are
 const avatars = makeAvatars({
-  renderer, head, scene, owner,
+  renderer, head, scene, owner, crown,
   say: (text) => menu.say(text),
   async changed(look, wear) {
     menu.change(AVATAR, avatars.items());
@@ -817,6 +819,7 @@ avatars.stand.rotation.y = 0.35;
 menu.board.add(avatars.stand);
 avatars.start();
 owner.start();
+crown.start();
 
 // Without controllers: your real hands. They do everything a controller does.
 const realHands = makeRealHands({
@@ -1277,24 +1280,39 @@ async function checkForVR() {
   help.innerHTML = ready ? controls : 'Open this page in the web browser inside your VR headset.';
 }
 
-// --- Your microphone, for playing online. It only listens when you turn it on here, and the browser asks you first.
+// --- Your microphone, for playing online. The browser asks you once whether it is allowed: when you press the button, or else when you enter VR.
+// The others only hear you when you are in a room with them.
 const micButton = document.getElementById('mic');
+let askedMic = false;
 async function turnOnMic() {
-  if (online.net.hasMic) return;
+  if (online.net.hasMic) return true;
+  askedMic = true;
   micButton.disabled = true;
   try {
     online.setMic(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
-    micButton.textContent = 'Microphone is on';
+    micButton.textContent = 'Microphone is on: players in your room hear you';
+    return true;
   } catch {
     micButton.disabled = false;
     micButton.textContent = 'The microphone was not allowed. Try again';
+    return false;
   }
 }
 micButton.addEventListener('click', turnOnMic);
+navigator.permissions?.query({ name: 'microphone' }).then(({ state }) => { if (state === 'granted') turnOnMic(); }, () => {}); // you allowed it another time
 
 enter.addEventListener('click', async () => {
   enter.disabled = true;
   sound.start();
+  if (!online.net.hasMic && !askedMic) { // first the microphone: in VR you can't see that question
+    const could = navigator.userActivation?.isActive;
+    enter.textContent = 'Allow your microphone?';
+    await turnOnMic();
+    enter.disabled = false;
+    enter.textContent = 'Enter VR';
+    if (could && !navigator.userActivation.isActive) return; // that took a while, and the browser wants another click
+    enter.disabled = true;
+  }
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
     session.addEventListener('end', () => {
@@ -1330,7 +1348,8 @@ enter.addEventListener('click', async () => {
     renderer.compile(scene, head); // get everything ready, also what is behind you
     health.reset();
   } catch (error) {
-    help.textContent = `VR could not start: ${error.message}`;
+    if (error.name === 'SecurityError') enter.textContent = 'Press again to enter VR';
+    else help.textContent = `VR could not start: ${error.message}`;
     enter.disabled = false;
   }
 });

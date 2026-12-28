@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { countModels } from './gashes.js?v=25';
-import { makeAnimal } from './animals.js?v=25';
-import { makeEnemy } from './enemy.js?v=25';
-import { PEOPLE } from './people.js?v=25';
-import { dress } from './avatar.js?v=25';
-import { getReady, isSending, sendPictures } from './smooth.js?v=25';
+import { countModels } from './gashes.js?v=26';
+import { makeAnimal } from './animals.js?v=26';
+import { makeEnemy } from './enemy.js?v=26';
+import { PEOPLE } from './people.js?v=26';
+import { dress } from './avatar.js?v=26';
+import { getReady, isSending, sendPictures } from './smooth.js?v=26';
 
 // Everyone who is there with you. Nobody comes by himself: you pick them in the menu. Everything is in metres and seconds.
 const BODY_STAYS = 16;        // how long a body lies there
@@ -41,7 +41,7 @@ export function makeCrowd({ scene, renderer, blood, floorSize, you, hitPlayer, t
   const loader = new GLTFLoader();
   countModels();              // makes the wounds now, so the first stab doesn't stutter
   let gore = null;            // raw flesh and bones, for where a part comes off
-  Promise.all(['gore', 'organs'].map((name) => loader.loadAsync(`./models/${name}.glb`))).then((all) => {
+  Promise.all(['gore', 'organs', 'brain'].map((name) => loader.loadAsync(`./models/${name}.glb`))).then((all) => {
     const both = new THREE.Group();
     for (const { scene: models } of all) both.add(sendPictures(models));
     gore = both;

@@ -4,7 +4,7 @@ const MOST_PLAYERS = 6;        // in one room
 const PUBLIC_ROOMS = 6;
 const HELLO_EVERY = 2.5;       // seconds between two signs of life
 const GONE_AFTER = 9;          // seconds without any sign of life: he is gone
-const NAME = 'vrbaseplate-7';  // other games on the same server don't get in our way
+const NAME = 'vrbaseplate-8';  // other games on the same server don't get in our way
 
 // Only for trying things out on your own computer: ?server=localhost:9000
 const asked = new URLSearchParams(location.search).get('server');
@@ -129,6 +129,15 @@ export function makeNet(on) {
     const call = peer.call(one.id, stream);
     if (call) hear(one, call);
   }
+  /** Your microphone is on now: everybody gets a new call, with your voice in it. */
+  function callAll() { for (const one of list()) if (one.here) { try { one.call?.close(); } catch { /* it was closed already */ } callUp(one); } }
+  /** A call that broke off is made again. */
+  function mendCalls() {
+    for (const one of list()) {
+      if (!one.here || peer.id > one.id) continue;
+      if (!one.call || /failed|closed/.test(one.call.peerConnection?.iceConnectionState ?? '')) callUp(one);
+    }
+  }
   function hear(one, call) {
     one.call = call;
     call.on('stream', (stream) => { if (players.get(one.id) === one) on.voice(one.id, stream); });
@@ -236,6 +245,7 @@ export function makeNet(on) {
     const now = performance.now(), { id } = room;
     for (const one of [...players.values()]) if (now - one.heard > GONE_AFTER * 1000) lose(one.id);
     send(hello());
+    mendCalls();
     // The door has to stay open: when nobody keeps it any more, the player with the lowest name does.
     const inside = list(), first = [peer.id, ...inside.map((one) => one.id)].sort()[0];
     if (door || first !== peer.id || inside.some((one) => one.keepsDoor) || now - doorTry < 5000) return;
@@ -288,8 +298,8 @@ export function makeNet(on) {
       say('All public rooms are full');
     }),
     leave, send, sendTo, move, hello: () => send(hello()),
-    /** Your microphone. It has to be asked for before you enter VR. */
-    setMic(stream) { mic = stream; this.talk(false); },
+    /** Your microphone. When you are in a room already, the others hear you from now on. */
+    setMic(stream) { mic = stream; this.talk(!!room); if (room) callAll(); },
     talk(yes) {
       talking = yes;
       for (const track of mic?.getAudioTracks() ?? []) track.enabled = yes;

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
-import { makePersonLookReal } from './looks.js?v=25';
-import { GIANT, LOOKS, PEOPLE } from './people.js?v=25';
-import { getReady, sendPictures } from './smooth.js?v=25';
+import { makePersonLookReal } from './looks.js?v=26';
+import { GIANT, LOOKS, PEOPLE } from './people.js?v=26';
+import { getReady, sendPictures } from './smooth.js?v=26';
 
 // Who you are: one of the 15 people, and what he wears. The hats and masks are unlocked with a code in the menu.
 // Everything is in metres, and everything is fitted in the rest pose of whoever wears it.
@@ -13,6 +13,8 @@ export const WEARS = [
   { key: 'pughat', name: 'Pug hat', note: 'black hoodie and a pug cap', code: 'PUG HAT', hat: 'pughat', outfit: 'hoodie' },
   { key: 'gorilla', name: 'Gorilla mask', note: 'big and angry', code: 'GORILLA MASK', hat: 'gorilla', mask: true },
   { key: 'pug', name: 'Pug mask', note: 'good boy', code: 'PUG MASK', hat: 'pug', mask: true },
+  { key: 'cow', name: 'Cow mask', note: 'moo', code: 'COW MASK', hat: 'cow', mask: true },
+  { key: 'crown', name: 'King crown', note: 'only you have it', hat: 'crown' },   // for one player only (see only.js)
 ];
 /** The head that the hats and masks were made for: half as wide and as deep, and from the brows to the top. */
 const SKULL = { wide: 0.078, deep: 0.098, high: 0.105 };
@@ -257,9 +259,9 @@ const SAVED = 'vr-baseplate avatar';
 
 /**
  * Who you are and what you wear, and the pages for it in the menu. `changed(look, wear)` is called when you pick something else. Only the
- * `owner` of the game can be Bigfoot (see owner.js).
+ * `owner` of the game can be Bigfoot, and the `crown` is for one player too (see only.js).
  */
-export function makeAvatars({ renderer, head, scene, changed, say, owner }) {
+export function makeAvatars({ renderer, head, scene, changed, say, owner, crown }) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(SAVED)) ?? {}; } catch { /* nothing was saved */ }
   const open = new Set((Array.isArray(saved.open) ? saved.open : []).filter((key) => WEARS.some((one) => one.key === key && one.code)));
@@ -267,8 +269,9 @@ export function makeAvatars({ renderer, head, scene, changed, say, owner }) {
   let look = Number.isInteger(saved.look) && LOOKS[saved.look] && saved.look !== GIANT ? saved.look : null;       // null: nobody was picked yet
   let later = saved.look === GIANT && giant;                                                 // you were Bigfoot: again when it's clear that you are the owner
   let wear = open.has(saved.wear) ? saved.wear : 'none';
+  let king = saved.wear === 'crown';                                                         // you wore it last time
   let typed = '';
-  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ look: look ?? (later ? GIANT : null), wear, open: [...open], giant })); } catch { /* it isn't kept */ } };
+  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ look: look ?? (later ? GIANT : null), wear: king ? 'crown' : wear, open: [...open], giant })); } catch { /* it isn't kept */ } };
 
   // The small figure next to the menu, so you can see what you look like
   const stand = new THREE.Group();
@@ -305,7 +308,7 @@ export function makeAvatars({ renderer, head, scene, changed, say, owner }) {
   }
 
   function pick(person, what) {
-    later = false;
+    later = king = false;
     look = person;
     wear = what;
     save();
@@ -331,6 +334,8 @@ export function makeAvatars({ renderer, head, scene, changed, say, owner }) {
     unlock() { if (giant) return false; giant = true; save(); return owner.yes; },
     /** It turns out that you are the owner of the game. */
     owned() { if (later) pick(GIANT, wear); },
+    /** The crown is yours. */
+    crowned() { open.add('crown'); if (king) pick(look ?? 0, 'crown'); },
     get giant() { return look === GIANT; },
     picked(item) {
       if (item.key === 'locked') return owner.yes ? 'Kill Bigfoot, and you can be him' : 'Only the owner of the game can be Bigfoot';
@@ -346,10 +351,13 @@ export function makeAvatars({ renderer, head, scene, changed, say, owner }) {
       if (item.key === 'space') { if (typed && !typed.endsWith(' ')) typed += ' '; return null; }
       if (item.key === 'erase') { typed = typed.slice(0, -1); return null; }
       const found = WEARS.find((one) => one.code && clean(one.code) === clean(typed));
-      if (!found && owner.fits(clean(typed))) { // it could be the code of the owner. That takes a second
+      if (!found && owner.fits(clean(typed))) { // it could be a code that is only for one player. That takes a second
         const code = clean(typed);
         typed = '';
-        owner.try(code).then((right) => say(!right ? 'That is not a code' : giant ? 'You are the owner! Be Bigfoot: Avatar page' : 'You are the owner! Now kill Bigfoot'));
+        Promise.all([owner.try(code), crown.try(code)]).then(([isOwner, isKing]) => {
+          if (isKing) pick(look ?? Math.floor(Math.random() * PEOPLE.length), 'crown');
+          say(isKing ? 'The king\'s crown is yours! You are wearing it' : !isOwner ? 'That is not a code' : giant ? 'You are the owner! Be Bigfoot: Avatar page' : 'You are the owner! Now kill Bigfoot');
+        });
         return 'Checking the code…';
       }
       if (!found) { const empty = !clean(typed); typed = ''; return empty ? 'Type a code first' : 'That is not a code'; }
